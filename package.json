@@ -8,15 +8,21 @@
     "node": ">=24.14"
   },
   "scripts": {
-    "start": "node server/index.js",
-    "build": "vite build",
-    "test": "node --test test/*.test.js"
+    "start": "node editions/cloudflare/start.js",
+    "build": "vite build --mode cloudflare",
+    "test": "node --test test/*.test.js",
+    "start:local": "node editions/local/start.js",
+    "build:local": "vite build --mode localpass",
+    "release": "node tools/release.js",
+    "test:browser": "npm run build:local && node test/browser.js"
   },
   "dependencies": {
-    "csv-parse": "^7.0.3"
+    "csv-parse": "^7.0.3",
+    "jose": "^6.3.1"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.2",
+    "fflate": "^0.8.4",
     "lucide-react": "^1.97.0",
     "playwright-core": "^1.66.1",
     "prettier": "^3.10.3",

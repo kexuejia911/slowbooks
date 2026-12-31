@@ -1,0 +1,8 @@
+*
+!server/
+!shared/
+!public/
+!src/
+!index.html
+!package*.json
+!editions/

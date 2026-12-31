@@ -1,0 +1,180 @@
+import React, { createContext, useContext, useEffect, useRef } from 'react'
+import { X, ChevronDown, Landmark, CreditCard, Check } from 'lucide-react'
+import { categories } from '../shared/ledger.js'
+
+export const Context = createContext(null)
+export const useApp = () => useContext(Context)
+export const pad = (n) => String(n).padStart(2, '0')
+const now = new Date()
+export const today = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-')
+export const currentYear = today.slice(0, 4)
+export const months = (year) => Array.from({ length: 12 }, (_, i) => year + '-' + pad(i + 1))
+export const money = (n, signed = false) =>
+  (n < 0 ? '−' : signed && n > 0 ? '+' : '') +
+  '$' +
+  (Math.abs(n) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export const decimal = (n) => (n / 100).toFixed(2)
+export const amountClass = (n) => (n > 0 ? 'positive' : n < 0 ? 'negative' : '')
+export const monthName = (m, en) =>
+  en ? new Date(m + '-01T00:00').toLocaleString('en-US', { month: 'short' }) : Number(m.slice(5)) + '月'
+export const dateLabel = (d, en) =>
+  en
+    ? new Date(d + 'T00:00').toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })
+    : d.replaceAll('-', '/')
+export function errorText(code, t) {
+  const messages = {
+    badCsv: [
+      '无法解析 CSV，请检查引号、表头及文件编码。',
+      'Check CSV quotes, headers and file encoding.',
+    ],
+    size: ['每次请导入 1 到 10,000 条记录，文件不超过 5 MB。', 'Select 1–10,000 rows, up to 5 MB.'],
+    account: ['请先添加账户', 'Add an account first.'],
+    duplicateAccount: ['账户名称已存在', 'Account already exists.'],
+    locked: ['这段时间已对账，请先撤销对应对账。', 'Period locked. Reopen it first.'],
+    latest: ['请从最近一次对账开始撤销。', 'Reopen the latest statement first.'],
+    mismatch: ['余额不一致，请检查流水和期初余额。', 'Check transactions and opening balance.'],
+    duplicates: ['没有新交易。', 'No new transactions.'],
+    notEmpty: ['只能删除没有交易和对账记录的空账户。', 'Only empty accounts can be deleted.'],
+    stale: ['账本已更新，请刷新页面后重试。', 'Book changed. Refresh the page and retry.'],
+    login: ['用户名或密码错误', 'Incorrect username or password.'],
+    limited: ['请求过多，请稍后再试。', 'Too many attempts. Try again later.'],
+    access: [
+      '请通过 Cloudflare Access 重新登录并刷新页面。',
+      'Sign in via Cloudflare Access and refresh.',
+    ],
+    server: ['服务器出错，请查看运行日志。', 'Server error. Check the server logs.'],
+    network: ['无法连接服务器，请刷新页面重试。', 'Connection failed. Refresh the page.'],
+    overflow: ['总金额超过安全范围。', 'Ledger exceeds the supported range.'],
+    amount: ['金额请填写非零数字，最多两位小数。', 'Enter a nonzero amount with up to two decimals.'],
+  }
+  return t(...(messages[code] || ['请检查必填项及金额格式。', 'Check required fields and amounts.']))
+}
+export async function api(action, data) {
+  const r = await fetch(
+    '/api/' + action,
+    data === undefined
+      ? {}
+      : {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-SlowBooks': '1' },
+          body: JSON.stringify(data),
+        },
+  ).catch(() => null)
+  if (!r) throw Error('network')
+  const result = await r.json().catch(() => ({ error: 'access' }))
+  if (!r.ok || result.error) throw Error(result.error || 'network')
+  return result
+}
+export function Logo() {
+  return (
+    <div className="logo">
+      <img width="35" height="35" src="/logo.svg" alt="" />
+      SlowBooks
+    </div>
+  )
+}
+export function Modal({ title, children, wide = false }) {
+  const { close, t, toast } = useApp()
+  const ref = useRef()
+  useEffect(() => {
+    const d = ref.current
+    d.showModal()
+    return () => d.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      className={wide ? 'wide' : ''}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+      aria-label={title}
+    >
+      <div className="modal-title">
+        <h2>{title}</h2>
+        <button className="icon" onClick={close} aria-label={t('关闭', 'Close')}>
+          <X />
+        </button>
+      </div>
+      {children}
+      {toast}
+    </dialog>
+  )
+}
+export function Select({ icon: Icon, children, className = '', ...rest }) {
+  return (
+    <div className={'select ' + className + (Icon ? ' has-icon' : '')}>
+      {Icon && <Icon size={16} />}
+      <select {...rest}>{children}</select>
+      <ChevronDown size={15} />
+    </div>
+  )
+}
+export function AccountSelect({ all = false, ...props }) {
+  const { book, t } = useApp()
+  return (
+    <Select aria-label={t('账户', 'Account')} {...props}>
+      {all && <option value="">{t('全部账户', 'All accounts')}</option>}
+      {book.accounts.map((a) => (
+        <option value={a.id} key={a.id}>
+          {a.name}
+        </option>
+      ))}
+    </Select>
+  )
+}
+export function CategorySelect({ all = false, excludePending = false, ...props }) {
+  const { cat, t } = useApp()
+  return (
+    <Select aria-label={t('分类', 'Category')} {...props}>
+      {all && <option value="">{t('全部分类', 'All categories')}</option>}
+      {Object.keys(categories)
+        .filter((k) => !excludePending || k !== 'pending')
+        .map((k) => (
+          <option key={k} value={k}>
+            {cat(k)}
+          </option>
+        ))}
+    </Select>
+  )
+}
+export function AccountIcon({ account }) {
+  const Icon = account.type === 'credit' ? CreditCard : Landmark
+  return (
+    <i className={'tile ' + account.type}>
+      <Icon size={18} />
+    </i>
+  )
+}
+export function Save({ children, disabled }) {
+  const { t, busy } = useApp()
+  return (
+    <button className="primary" type="submit" disabled={disabled || busy}>
+      <Check size={16} />
+      {children || t('保存', 'Save')}
+    </button>
+  )
+}
+export function Empty({ children }) {
+  return <div className="empty">{children}</div>
+}
+export function Pages({ count, page, setPage, limit = 25 }) {
+  const { t } = useApp()
+  const max = Math.ceil(count / limit)
+  return max > 1 ? (
+    <div className="pages">
+      <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
+        {t('上一页', 'Previous')}
+      </button>
+      {page + 1} / {max}
+      <button type="button" disabled={page >= max - 1} onClick={() => setPage(page + 1)}>
+        {t('下一页', 'Next')}
+      </button>
+    </div>
+  ) : null
+}

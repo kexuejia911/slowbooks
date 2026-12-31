@@ -1,0 +1,123 @@
+# SlowBooks
+
+面向单人 LLC 的开源美元账本。每月导入银行和信用卡 CSV，复核分类、核对月末余额，年末一次下载会计资料包。支持简体中文和英文，单用户自托管，MIT 许可。
+
+![SlowBooks 示例账本的年度收支与近期交易](docs/overview.png)
+
+[部署](#部署) · [每月怎么用](#每月怎么用) · [备份与恢复](#备份与恢复) · [换登录版本](#换登录版本) · [开发](#开发)
+
+## 部署
+
+### 先选一个发行版
+
+| 发行版 | 身份验证 | 适用场景 |
+| --- | --- | --- |
+| **cloudflare（默认）** | Cloudflare Access，源站验证 JWT 和唯一允许的邮箱 | 通过 Cloudflare Tunnel 访问自己的服务器 |
+| local（可选） | 本地用户名与密码，内存会话 | 无 Access 的内网环境。不建议直接暴露到公网 |
+
+两个发行包只带各自的登录实现。没有运行时切换参数、注册或访客入口。首次启动会把发行版写入 SQLite，之后用另一版本打开同一账本会拒绝启动。管理员仍须保护数据卷、主机和环境配置。持有主机写权限的人可以直接修改数据文件。
+
+下载对应的 `slowbooks-0.1.0-cloudflare.zip` 或 `slowbooks-0.1.0-local.zip`，解压并进入其中的文件夹。两个 ZIP 均含预构建网页、运行依赖和独立 Compose 配置。下文使用固定项目名 `slowbooks`，这样以后换发行包目录也会使用相同的数据卷。不同账本须用不同项目名。
+
+如果从源码安装，使用 `git clone https://github.com/kexuejia911/slowbooks.git` 并进入 `slowbooks`。默认版可直接按下面的步骤操作。本地版在源码目录中将命令里的 `.env.example` 换成 `.env.local.example`，将所有 `docker compose -p slowbooks` 换成 `docker compose -p slowbooks -f compose.local.yaml`。
+
+### Cloudflare Access 版
+
+1. 在 Cloudflare Zero Trust 创建一个 Self-hosted 应用，保护整个站点域名，包括 `/api/*`，仅允许自己的邮箱。使用 RS256。将 Cloudflare Tunnel 的源站指向宿主机的 `http://127.0.0.1:3000`，这里假设 cloudflared 运行在宿主机上。
+2. 运行 `cp .env.example .env` 和 `chmod 600 .env`。填入团队域名、应用的 Application Audience (AUD) Tag 和允许登录的邮箱。域名使用团队的 cloudflareaccess.com 地址。
+3. 启动服务，然后从 Access 保护的 HTTPS 域名打开。
+
+```dotenv
+CF_TEAM_DOMAIN=https://your-team.cloudflareaccess.com
+CF_AUD=replace-with-application-aud
+CF_EMAIL=owner@example.com
+```
+
+```sh
+docker compose -p slowbooks up -d --build
+docker compose -p slowbooks logs --tail=30
+```
+
+源站读取 `Cf-Access-Jwt-Assertion`，从团队的 JWKS 端点获取签名公钥，校验签名、签发者、应用、时效和邮箱。直接请求源站得到 403 是正常行为。服务器需要能出站访问该团队域名。详见 [Cloudflare 官方 JWT 验证指南](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)。
+
+### 本地版
+
+在本地版目录运行以下命令，用 Bash 或 Zsh 输入至少 12 位的长密码。密码通过标准输入传递。生成的随机盐和 scrypt 哈希只有一行，将该行填入 .env 对应项。请勿把明文密码填入配置或命令行。
+
+```sh
+cp .env.example .env
+chmod 600 .env
+printf 'Password: '
+read -rs slowbooks_password
+printf '\n'
+printf '%s' "$slowbooks_password" | docker run --rm -i -v "$PWD/editions/local:/cli:ro" node:24-alpine node /cli/password.js
+unset slowbooks_password
+```
+
+在 .env 填写 `LOCAL_USERNAME` 和 `LOCAL_PASSWORD_HASH`。HTTPS 反向代理环境保留 `COOKIE_SECURE=true`。仅在个人电脑通过 HTTP 回环访问时设为 `false`。执行 `docker compose -p slowbooks up -d --build`。本机访问 `http://127.0.0.1:3000`，远程访问请使用启用 HTTPS 的代理。会话 12 小时过期，重启会退出所有会话。重置密码时重新生成哈希并重建容器。
+
+### 不用 Docker
+
+发行 ZIP 需要 Node.js 24.14+，直接设置 .env 后执行 `npm start`。默认监听 127.0.0.1:3000，账本在当前目录的 `data/slowbooks.sqlite`。可设置 `PORT`、`HOST`、`DATA_DIR`。本地版可将上面的密码管道改为 `node editions/local/password.js`。ZIP 已包含运行依赖，无须运行 npm install。
+
+## 每月怎么用
+
+1. 空账本首次打开时展示只读示例。点击“导入 CSV”创建自己的公司与首个账户，示例流水不会写进真实账本。每个银行账户、每张信用卡各建一个账户。期初余额使用第一笔导入交易之前的余额，信用卡欠款填正数。
+2. 每次选择一个账户和一份文件。CSV 第一行是表头，最多 5 MB、10,000 行。支持逗号、分号、制表符、UTF-8、GB18030、Windows-1252。移除银行导出文件前后的摘要行。可参考 `examples/bank.csv` 和 `examples/credit.csv`。
+3. 预览中检查日期、金额方向、分类及重复数。默认按美国月/日/年解析，年在前自动识别。消费须为负，还款进入信用卡为正。可选反向金额或借贷分列，在“调整列和编码”中手工选列。每个账户记住最近一次成功使用的表头和映射。错误记录会阻止整批入账。
+4. 点击待分类交易设置类别和备注，可保存描述关键词规则。已识别的分类也请复核。信用卡还款的银行和信用卡两侧都选“转账与信用卡还款”。退款选原支出类别以冲减费用。转账、业主资金、个人消费、资产与贷款本金、待分类均不计入经营损益。所有流水都参与余额计算。
+5. 在“月度对账”选择账户和自然月，输入月末账单余额。差额为零才能确认。确认锁定截至当月的金额、日期和期初余额，仍允许修正分类和备注。撤销时从最近一次开始。非月末结单的信用卡需另取自然月末余额。
+6. 在“财务报表”选择年份，下载包含交易明细、逐月损益、月末余额和对账状态的英文 CSV 压缩包。待分类笔数会列出。交给会计前请清空待分类，复核转账及未对账月份。
+
+### 数据口径与限制
+
+- 使用整数美分、单账本、单一美元币种，按流水日期统计。适合现金收支管理。未实现完整复式总账、工资、应收应付、自动报税或银行直连。
+- 按账户检查重复文件。优先使用稳定的交易编号，否则按日期、标准化描述、金额及同一文件内出现次数匹配。没有编号时，分散在两个文件的同日同额同描述交易可能无法区分，描述变更也会影响识别。请核对预览与余额，必要时手动补录。可以从“导入记录”整批撤销未锁定的流水。
+- 数据保存在服务器的 SQLite 文件中。原始 CSV 仅在解析期间使用，保存文件名、摘要值及交易字段。程序不会把流水提交给第三方分类服务。数据库和导出文件没有应用层加密，需限制访问并保护磁盘和备份。
+
+## 备份与恢复
+
+Compose 将数据保存在 `slowbooks_ledger` 卷，路径为 `/app/data`。以下命令会短暂停服，复制整个目录。备份应保存在项目目录之外并单独加密。不要执行 `docker compose down -v`。
+
+```sh
+umask 077
+backup="$HOME/slowbooks-backup-$(date +%Y%m%d-%H%M%S)"
+mkdir -m 700 "$backup"
+docker compose -p slowbooks stop
+docker compose -p slowbooks cp slowbooks:/app/data/. "$backup/"
+docker compose -p slowbooks start
+```
+
+恢复时在相同发行版目录用新项目名创建空卷，复制完整备份，再启动。请先停止旧项目以释放同一端口。以下项目名须未使用过，且容器中的 node 用户 UID 为 1000。
+
+```sh
+docker compose -p restored create --build
+docker run --rm -v restored_ledger:/new -v "$backup:/backup:ro" node:24-alpine sh -ec 'test ! -e /new/slowbooks.sqlite && cp -R /backup/. /new/ && chown -R 1000:1000 /new'
+docker compose -p restored start
+```
+
+非 Docker 部署请停服后备份整个 DATA_DIR。保留自己的 .env 到安全位置，切勿放入开源仓库。
+
+## 换登录版本
+
+使用单独下载的离线工具 `slowbooks-migrate-0.1.0.mjs`，源码中为 `tools/migrate.js`。两个运行包均不含此工具。只对自己信任的账本执行。先完成备份，然后停掉原服务并保持停机，避免遗漏迁移期间的交易。
+
+```sh
+mkdir -m 700 "$HOME/slowbooks-migrated"
+node slowbooks-migrate-0.1.0.mjs "$backup/slowbooks.sqlite" "$HOME/slowbooks-migrated/slowbooks.sqlite" local --offline
+```
+
+将 `local` 换成 `cloudflare` 即可反向迁移。工具只读打开输入，拒绝覆盖目标，检查 SQLite 完整性、外键和各业务表逐行一致性。登录凭据、会话不随账本迁移。
+
+在目标发行版目录配置新的 .env，设置 `backup="$HOME/slowbooks-migrated"`，按照上文恢复到一个全新项目；非 Docker 部署将 DATA_DIR 指向新目录。核对账户、利润和最近一次对账后再继续记账。回退时停止新版并用原版及原数据重新启动。回退不会同步新版新增的交易。
+
+## 开发
+
+```sh
+npm ci
+npm test
+npm run build
+npm start
+```
+
+本地登录源码版配对使用 `npm run build:local` 和 `npm run start:local`。两个构建会覆盖同一个 dist。设置 BROWSER_PATH 为 Chromium 或 Edge 可执行文件路径后运行 `npm run test:browser`。浏览器测试使用独立内存数据库。运行 `npm run release` 生成两份 ZIP、独立迁移工具及 SHA256SUMS。发布前可在 release/v0.1.0 下运行 `shasum -a 256 -c SHA256SUMS`。

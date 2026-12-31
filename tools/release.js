@@ -1,0 +1,87 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { strToU8, zipSync } from 'fflate'
+const read = (path) => new Uint8Array(readFileSync(path))
+const { version } = JSON.parse(readFileSync('package.json'))
+const dir = 'release/v' + version + '/'
+mkdirSync(dir, { recursive: true })
+const checks = []
+function output(name, bytes) {
+  writeFileSync(dir + name, bytes)
+  checks.push(createHash('sha256').update(bytes).digest('hex') + '  ' + name)
+}
+for (const edition of ['local', 'cloudflare']) {
+  const cf = edition === 'cloudflare'
+  execFileSync('npm', ['run', cf ? 'build' : 'build:local'], { stdio: 'inherit' })
+  const files = {}
+  const add = (name) => {
+    files[name] = read(name)
+  }
+  for (const path of [
+    'LICENSE',
+    'docs/overview.png',
+    'README.md',
+    'examples/bank.csv',
+    'examples/credit.csv',
+    'shared/ledger.js',
+    'server/http.js',
+    'server/index.js',
+    'server/import.js',
+    'server/book.js',
+    'editions/' + edition + '/auth.js',
+    'editions/' + edition + '/start.js',
+  ])
+    add(path)
+  if (!cf) add('editions/local/password.js')
+  for (const root of ['dist', 'node_modules/csv-parse', ...(cf ? ['node_modules/jose'] : [])]) {
+    for (const file of readdirSync(root, { recursive: true, withFileTypes: true }))
+      if (file.isFile()) add(file.parentPath + '/' + file.name)
+  }
+  for (const pkg of [
+    'react',
+    'react-dom',
+    'scheduler',
+    'lucide-react',
+    'fflate',
+    '@fontsource-variable/inter',
+  ]) {
+    files['licenses/' + pkg.replace('/', '-') + '.txt'] = read('node_modules/' + pkg + '/LICENSE')
+  }
+  if (cf && Object.keys(files).some((p) => p.startsWith('dist/assets/local-')))
+    throw Error('Unexpected local login bundle')
+  files['.env.example'] = read(cf ? '.env.example' : '.env.local.example')
+  files['package.json'] = strToU8(
+    JSON.stringify({
+      name: 'slowbooks-' + edition,
+      version,
+      type: 'module',
+      scripts: { start: 'node editions/' + edition + '/start.js' },
+    }),
+  )
+  files['compose.yaml'] = strToU8(
+    readFileSync(cf ? 'compose.yaml' : 'compose.local.yaml', 'utf8').replace(/^      target: .*\n/m, ''),
+  )
+  files['.dockerignore'] = strToU8(
+    '*\n!dist/\n!editions/\n!server/\n!shared/\n!node_modules/\n!package.json\n',
+  )
+  files['Dockerfile'] = strToU8(`FROM node:24-alpine
+WORKDIR /app
+ENV HOST=0.0.0.0 PORT=3000 NODE_ENV=production
+COPY package.json ./
+COPY dist ./dist
+COPY editions ./editions
+COPY server ./server
+COPY shared ./shared
+COPY node_modules ./node_modules
+RUN mkdir /app/data && chown node:node /app/data
+USER node
+EXPOSE 3000
+CMD ["node","editions/${edition}/start.js"]
+`)
+  const root = 'slowbooks-' + version + '-' + edition
+  output(root + '.zip', zipSync({ [root]: files }))
+}
+output('slowbooks-migrate-' + version + '.mjs', read('tools/migrate.js'))
+writeFileSync(dir + 'SHA256SUMS', checks.join('\n') + '\n')
+console.log('Release files:', dir)

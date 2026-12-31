@@ -1,0 +1,18 @@
+services:
+  slowbooks:
+    image: slowbooks:local
+    build:
+      context: .
+      target: local
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ledger:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  ledger:

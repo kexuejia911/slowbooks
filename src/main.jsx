@@ -1,0 +1,303 @@
+import React, { useEffect, useState, useRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  LayoutDashboard,
+  ArrowLeftRight,
+  Landmark,
+  ChartColumn,
+  Settings2,
+  CheckCheck,
+  Upload,
+  Menu,
+  CalendarDays,
+  Languages,
+  LogOut,
+  FileUp,
+  ListFilter,
+  BookOpen,
+  ArrowRight,
+  X,
+  ChevronsUpDown,
+} from 'lucide-react'
+import { Context, Logo, Select, api, errorText, currentYear } from './core'
+import { categories } from '../shared/ledger'
+import { Dashboard } from './dashboard'
+import { Ledger, Entry } from './transactions'
+import { Imports, Importer } from './import'
+import { Accounts, AccountForm, Reconcile, Rules, Reports, Setup } from './books'
+import { example } from './example'
+import './style.css'
+const Login = import.meta.env.MODE === 'localpass' ? React.lazy(() => import('./local')) : null
+const screens = {
+  dashboard: Dashboard,
+  transactions: Ledger,
+  accounts: Accounts,
+  imports: Imports,
+  reconcile: Reconcile,
+  reports: Reports,
+  rules: Rules,
+}
+const modals = { entry: Entry, account: AccountForm, setup: Setup, import: Importer }
+const preview = example(currentYear)
+
+function App() {
+  const [en, setEn] = useState(localStorage.getItem('language') === 'en')
+  const [real, setReal] = useState(null),
+    [issue, setIssue] = useState(null)
+  const [nav, setNav] = useState({ page: 'dashboard', filters: {} }),
+    [year, setYear] = useState(currentYear)
+  const [menu, setMenu] = useState(false),
+    [modal, setModal] = useState(null),
+    [message, setMessage] = useState(null),
+    [busy, setBusy] = useState(false)
+  const timer = useRef()
+  const { page, filters } = nav
+  const t = (cn, english) => (en ? english : cn)
+  const cat = (key) => categories[key][en ? 1 : 0]
+  const toggle = () => {
+    localStorage.setItem('language', en ? 'zh' : 'en')
+    setEn(!en)
+  }
+  useEffect(() => {
+    document.documentElement.lang = en ? 'en' : 'zh-CN'
+  }, [en])
+  useEffect(() => {
+    api('state')
+      .then((result) => {
+        setReal(result)
+        if (result.entries.length && !result.entries.some((r) => r.date.startsWith(currentYear)))
+          setYear(result.entries[0].date.slice(0, 4))
+      })
+      .catch((err) => setIssue(err.message))
+  }, [])
+  const demo = !!real && !real.name && !real.accounts.length
+  const book = demo ? preview : real
+  function go(page, filters = {}) {
+    setMenu(false)
+    setNav({ page, filters })
+    window.scrollTo(0, 0)
+  }
+  function notify(text, error = false) {
+    clearTimeout(timer.current)
+    setMessage({ text, error })
+    timer.current = setTimeout(() => setMessage(null), error ? 6000 : 2800)
+  }
+  const fail = (code) => {
+    if (code === 'signin') return location.reload()
+    notify(errorText(code, t), true)
+  }
+  const close = () => {
+    setModal(null)
+    setMessage(null)
+  }
+  const open = (key, item) => {
+    setMenu(false)
+    setMessage(null)
+    if (demo && !['setup', 'entry'].includes(key)) return setModal({ key: 'setup', item: { next: key } })
+    if (key === 'import' && !book.accounts.length)
+      return setModal({ key: 'account', item: { next: 'import' } })
+    setModal({ key, item })
+  }
+  const save = async (action, data, success, next) => {
+    if (demo && action !== 'setup') {
+      open('setup')
+      return
+    }
+    if (busy) return
+    setBusy(true)
+    try {
+      const result = await api(action, { ...data, revision: real.revision })
+      setReal({ ...result, mode: real.mode })
+      setModal(next ? next(result) : null)
+      if (demo) {
+        go('dashboard')
+        setYear(currentYear)
+      }
+      if (!next) notify(success || t('已保存', 'Saved'))
+      return result
+    } catch (err) {
+      fail(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!real)
+    return (
+      <Context.Provider value={{ t, toggle }}>
+        {issue === 'signin' && Login ? (
+          <React.Suspense>
+            <Login />
+          </React.Suspense>
+        ) : (
+          <div className="signin">
+            <Logo />
+            {issue && <p>{errorText(issue, t)}</p>}
+          </div>
+        )}
+      </Context.Provider>
+    )
+  const years = Array.from(
+    new Set([
+      currentYear,
+      String(+currentYear - 1),
+      year,
+      ...book.entries.map((r) => r.date.slice(0, 4)),
+    ]),
+  )
+    .sort()
+    .reverse()
+  const items = [
+    ['dashboard', LayoutDashboard, t('财务概览', 'Overview')],
+    ['transactions', ArrowLeftRight, t('交易明细', 'Transactions')],
+    ['imports', FileUp, t('导入记录', 'Imports')],
+    ['accounts', Landmark, t('账户管理', 'Accounts')],
+    ['reconcile', CheckCheck, t('月度对账', 'Reconcile')],
+    ['reports', ChartColumn, t('财务报表', 'Reports')],
+    ['rules', ListFilter, t('分类规则', 'Rules')],
+  ]
+  const Screen = screens[page],
+    Dialog = modals[modal?.key]
+  const toast = message ? (
+    <div role="status" className={'toast ' + (message.error ? 'problem' : '')}>
+      {message.text}
+    </div>
+  ) : null
+  return (
+    <Context.Provider
+      value={{
+        en,
+        t,
+        cat,
+        toggle,
+        year,
+        setYear,
+        years,
+        book,
+        demo,
+        mode: real.mode,
+        go,
+        filters,
+        open,
+        close,
+        save,
+        busy,
+        fail,
+        message,
+        toast,
+      }}
+    >
+      <div className={'app ' + (menu ? 'menu-open' : '')}>
+        {menu && <div className="curtain" onClick={() => setMenu(false)} />}
+        <aside>
+          <div className="logo-line">
+            <Logo />
+            <button className="icon mobile" onClick={() => setMenu(false)}>
+              <X size={18} />
+            </button>
+          </div>
+          <button className="company" onClick={() => open('setup', demo ? { next: 'account' } : null)}>
+            <span className="avatar">{book.name.slice(0, 1).toUpperCase()}</span>
+            <div className="grow">
+              {book.name}
+              <small>{demo ? t('示例账本', 'Sample book') : 'USD'}</small>
+            </div>
+            <ChevronsUpDown size={16} />
+          </button>
+          <nav>
+            {items.map(([id, Icon, label], i) => (
+              <React.Fragment key={id}>
+                {(i === 0 || i === 4) && (
+                  <div className="nav-heading">
+                    {i === 0 ? t('工作空间', 'Workspace') : t('财务管理', 'Accounting')}
+                  </div>
+                )}
+                <button className={page === id ? 'active' : ''} onClick={() => go(id)}>
+                  <Icon size={19} />
+                  {label}
+                  {id === 'transactions' && book.entries.some((r) => r.category === 'pending') && (
+                    <em>{book.entries.filter((r) => r.category === 'pending').length}</em>
+                  )}
+                </button>
+              </React.Fragment>
+            ))}
+          </nav>
+          <div className="sidebar-bottom">
+            {demo && (
+              <div className="sample">
+                <div>
+                  <BookOpen size={17} />
+                  {t('正在查看示例', 'Exploring a sample')}
+                </div>
+                <button className="link" onClick={() => open('setup', { next: 'account' })}>
+                  {t('创建我的账本', 'Create my book')}
+                  <ArrowRight size={15} />
+                </button>
+              </div>
+            )}
+            <button onClick={() => open('setup')}>
+              <Settings2 size={18} />
+              {t('账本设置', 'Book settings')}
+            </button>
+            <button onClick={toggle}>
+              <Languages size={18} />
+              {t('切换语言', 'Language')}
+              <span className="lang">{en ? '中文' : 'EN'}</span>
+            </button>
+            <button
+              onClick={async () => {
+                if (import.meta.env.MODE === 'localpass') {
+                  await api('logout', {})
+                  location.reload()
+                } else location.assign('/cdn-cgi/access/logout')
+              }}
+            >
+              <LogOut size={17} />
+              {t('退出登录', 'Sign out')}
+            </button>
+          </div>
+        </aside>
+        <main>
+          <header>
+            <button className="icon mobile" aria-label={t('菜单', 'Menu')} onClick={() => setMenu(true)}>
+              <Menu size={21} />
+            </button>
+            <h1>{items.find((i) => i[0] === page)[2]}</h1>
+            <div className="actions">
+              {['dashboard', 'reports'].includes(page) && (
+                <Select
+                  icon={CalendarDays}
+                  value={year}
+                  onChange={(e) => setYear(e.target.value)}
+                  aria-label={t('年份', 'Year')}
+                >
+                  {years.map((y) => (
+                    <option key={y} value={y}>
+                      {en ? y : y + ' 年'}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              {page !== 'reports' && (
+                <button className="primary" onClick={() => open('import')}>
+                  <Upload size={17} />
+                  {t('导入 CSV', 'Import CSV')}
+                </button>
+              )}
+            </div>
+          </header>
+          {demo && (
+            <button className="mobile sample-link" onClick={() => open('setup', { next: 'account' })}>
+              <BookOpen size={16} />
+              {t('示例账本', 'Sample book')}
+              <span>{t('创建我的账本', 'Create my book')}</span>
+              <ArrowRight size={15} />
+            </button>
+          )}
+          <Screen key={page + JSON.stringify(filters)} />
+        </main>
+        {Dialog ? <Dialog item={modal.item} /> : toast}
+      </div>
+    </Context.Provider>
+  )
+}
+createRoot(document.querySelector('#root')).render(<App />)
