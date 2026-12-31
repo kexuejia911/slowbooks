@@ -18,7 +18,7 @@ ENV HOST=0.0.0.0 PORT=3000 NODE_ENV=production
 COPY LICENSE NOTICE ./
 COPY server ./server
 COPY shared ./shared
-RUN mkdir /app/data && chown node:node /app/data && echo '{"type":"module","license":"Apache-2.0"}' > package.json
+RUN mkdir /app/data /app/backups && chown node:node /app/data /app/backups && echo '{"type":"module","license":"Apache-2.0"}' > package.json
 USER node
 EXPOSE 3000
 

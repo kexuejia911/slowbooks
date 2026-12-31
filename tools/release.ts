@@ -28,6 +28,8 @@ for (const edition of ['local', 'cloudflare']) {
     'examples/credit.csv',
     'shared/ledger.ts',
     'shared/model.ts',
+    'shared/review.ts',
+    'server/backup.ts',
     'shared/accounting.ts',
     'server/schema.ts',
     'server/http.ts',
@@ -81,7 +83,7 @@ COPY editions ./editions
 COPY server ./server
 COPY shared ./shared
 COPY node_modules ./node_modules
-RUN mkdir /app/data && chown node:node /app/data
+RUN mkdir /app/data /app/backups && chown node:node /app/data /app/backups
 USER node
 EXPOSE 3000
 CMD ["node","editions/${edition}/start.ts"]

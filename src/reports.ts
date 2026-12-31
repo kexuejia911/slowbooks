@@ -1,7 +1,8 @@
-import type { Book } from '../shared/model.ts'
-import { financials, debitOf, creditOf, kindNames } from '../shared/accounting.ts'
+import { review } from '../shared/review.ts'
+import type { Book, Category, Entry } from '../shared/model.ts'
+import { movements, financials, debitOf, creditOf, kindNames } from '../shared/accounting.ts'
 import { strToU8, zipSync } from 'fflate'
-import { categories, categoryKeys, totals, balance } from '../shared/ledger.ts'
+import { categories, allKeys, totals, balance } from '../shared/ledger.ts'
 type Rows = (number | string)[][]
 const usd = (n: number) => (n / 100).toFixed(2)
 function field(value: string | number) {
@@ -14,14 +15,15 @@ function field(value: string | number) {
 function csv(rows: Rows) {
   return strToU8('\ufeff' + rows.map((row) => row.map(field).join(',')).join('\r\n') + '\r\n')
 }
-export function annualFiles(book: Book, year: string) {
+export function annualFiles(book: Book, year: string, schedule = false) {
   const entries = book.entries.filter((r) => r.date.startsWith(year)).reverse()
-  const sum = totals(entries)
+  const postings = movements(book).filter((r) => r.date.startsWith(year))
+  const sum = totals(postings)
   const months = Array.from({ length: 12 }, (_, i) => year + '-' + String(i + 1).padStart(2, '0'))
-  const lines = months.map((m) => totals(entries.filter((r) => r.date.startsWith(m))))
+  const lines = months.map((m) => totals(postings.filter((r) => r.date.startsWith(m))))
   const pnl: Rows = [['Group', 'Category', ...months, 'Year total (USD)', 'Company']]
   for (const group of ['income', 'expense', 'profit', 'excluded', 'pending'] as const) {
-    for (const key of categoryKeys) {
+    for (const key of allKeys) {
       const [, label, g] = categories[key]
       if (g === group && Object.hasOwn(sum.groups, key))
         pnl.push([
@@ -46,6 +48,9 @@ export function annualFiles(book: Book, year: string) {
       'Notes',
       'Source file',
       'Entry ID',
+      'Transfer counterpart ID',
+      'Receipt filenames',
+      'Split detail (signed USD)',
     ],
   ]
   for (const r of entries) {
@@ -60,6 +65,9 @@ export function annualFiles(book: Book, year: string) {
       r.note,
       book.batches.find((b) => b.id === r.batch)?.filename ?? 'Manual',
       r.id,
+      r.mate ?? '',
+      r.receipts?.map((f) => f.name).join(' | ') ?? '',
+      r.parts?.map((p) => categories[p.category][1] + ' ' + usd(p.amount)).join(' | ') ?? '',
     ])
   }
   const accounts: Rows = [
@@ -72,10 +80,12 @@ export function annualFiles(book: Book, year: string) {
       'Closing USD',
       'Statement USD',
       'Reconciled',
+      'Account start',
     ],
   ]
   for (const a of book.accounts)
     for (const month of months) {
+      if (month < a.start.slice(0, 7)) continue
       const b = balance(a, book.entries, month),
         c = book.checks.find((c) => c.account === a.id && c.month === month)
       accounts.push([
@@ -87,18 +97,38 @@ export function annualFiles(book: Book, year: string) {
         usd(b.closing),
         c ? usd(c.statement) : '',
         c ? 'Yes' : 'No',
+        a.start,
       ])
     }
   return {
     ...ledgerFiles(book, year),
+    ...reviewFiles(book, year),
+    ...(schedule ? { 'Schedule-C-reference.csv': scheduleC(postings, year) } : {}),
     'Transactions.csv': csv(tx),
     'Profit-and-loss.csv': csv(pnl.map((row, i) => (i ? [...row, book.name] : row))),
     'Monthly-balances.csv': csv(accounts),
   }
 }
-export function download(book: Book, year: string, demo: boolean) {
+export async function download(
+  book: Book,
+  year: string,
+  demo: boolean,
+  schedule = false,
+  includeReceipts = false,
+) {
+  const files: Record<string, Uint8Array> = annualFiles(book, year, schedule)
+  if (includeReceipts) {
+    for (const row of book.entries.filter((r) => r.date.startsWith(year)))
+      for (const f of row.receipts ?? []) {
+        const res = await fetch('/api/receipt/' + f.id)
+        if (!res.ok || res.headers.get('content-type') !== 'application/octet-stream')
+          throw Error('receipt')
+        files['Receipts/' + row.id + '-' + f.id + '-' + f.name.replace(/[^a-zA-Z0-9._-]/g, '_')] =
+          new Uint8Array(await res.arrayBuffer())
+      }
+  }
   const url = URL.createObjectURL(
-    new Blob([new Uint8Array(zipSync(annualFiles(book, year)))], { type: 'application/zip' }),
+    new Blob([new Uint8Array(zipSync(files))], { type: 'application/zip' }),
   )
   const a = document.createElement('a')
   a.href = url
@@ -216,4 +246,116 @@ function ledgerFiles(book: Book, year: string) {
     'Balance-sheet.csv': csv(sheet),
     'Trial-balance.csv': csv(columns),
   }
+}
+
+function reviewFiles(book: Book, year: string) {
+  const data = review(book, year)
+  const assets: Rows = [
+    [
+      'Source ID',
+      'Description',
+      'Acquired',
+      'Cost USD',
+      'In service',
+      'Months',
+      'Residual USD',
+      'Book depreciation USD this year',
+      'Accumulated USD',
+      'Net USD',
+      'Calculated through',
+    ],
+  ]
+  for (const { row, annual, total, net } of data.assets) {
+    assets.push([
+      row.id,
+      row.description,
+      row.date,
+      usd(-row.amount),
+      row.asset?.service ?? 'Review',
+      row.asset?.months ?? '',
+      row.asset ? usd(row.asset.residual) : '',
+      usd(annual),
+      usd(total),
+      usd(net),
+      [book.asOf, year + '-12-31'].sort()[0],
+    ])
+  }
+  const checks: Rows = [
+    ['Review item', 'Count', 'Reference'],
+    ['Period', year, year <= (book.closed[0] || '') ? 'Closed' : 'Open'],
+  ]
+  for (const [label, rows] of [
+    ['Pending through year-end', data.pending],
+    ['Transfer without match', data.unmatched],
+    ['Expense or asset without receipt', data.missing],
+    ['Asset without schedule', data.unregistered],
+  ] as const) {
+    checks.push([label, rows.length, ''])
+    for (const r of rows) checks.push([label, '', '#' + r.id + ' ' + r.date + ' ' + r.description])
+  }
+  checks.push(['Statements not reconciled', data.statements.length, ''])
+  for (const s of data.statements) checks.push(['Statement', '', s])
+  return { 'Year-end-review.csv': csv(checks), 'Fixed-assets.csv': csv(assets) }
+}
+
+function scheduleC(entries: Entry[], year: string) {
+  const refs: Partial<Record<Category, string>> = {
+    sales: '1',
+    cost: '4 / Part III',
+    otherIn: '6',
+    ads: '8',
+    fees: '10',
+    contractor: '11',
+    depreciation: '13',
+    insurance: '15',
+    loanInterest: '16c',
+    professional: '17',
+    rent: '20b',
+    supplies: '22',
+    travel: '24a',
+    meals: '24b',
+    utilities: '25',
+    other: '27b',
+    software: '27b',
+  }
+  const rows: Rows = [
+    [
+      'Book year',
+      '2026 Schedule C candidate line',
+      'Category',
+      'Book USD',
+      'Review with accountant · no tax calculation',
+    ],
+  ]
+  const groups = new Map<string, number>()
+  for (const r of entries) {
+    const group = categories[r.category][2]
+    if (group !== 'income' && group !== 'expense' && group !== 'pending') continue
+    const key = r.category === 'sales' && r.amount < 0 ? 'returns' : r.category
+    groups.set(
+      key,
+      (groups.get(key) ?? 0) + (group === 'expense' || key === 'returns' ? -r.amount : r.amount),
+    )
+  }
+  for (const [key, value] of groups) {
+    const k = key as Category
+    const caution: Partial<Record<Category, string>> = {
+      meals: 'Gross before deductibility limits',
+      depreciation: 'Book only. Determine tax depreciation separately',
+      sales: 'Verify gross receipts against processor reports',
+      cost: 'Reconcile inventory and purchases',
+      interest: 'Verify business treatment',
+      insurance: 'Check insurance type',
+      loanInterest: 'Review loan type and business use',
+      rent: 'Check property type',
+    }
+    rows.push([
+      year,
+      key === 'returns' ? '2' : (refs[k] ?? 'Review'),
+      key === 'returns' ? 'Sales refunds' : categories[k][1],
+      usd(value),
+      caution[k] ?? 'Verify eligibility, line and business use',
+    ])
+  }
+  return csv(rows)
 }

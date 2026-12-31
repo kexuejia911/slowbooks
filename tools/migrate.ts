@@ -16,7 +16,7 @@ export function migrate(input: string, output: string, target: string) {
   const source = new DatabaseSync(input, { readOnly: true })
   let dest
   try {
-    if (source.prepare('PRAGMA user_version').get()?.user_version !== 1)
+    if (source.prepare('PRAGMA user_version').get()?.user_version !== 2)
       throw Error('Unsupported ledger format')
     const original = source.prepare('SELECT mode FROM deployment WHERE id=1').get()?.mode
     if (
@@ -49,6 +49,10 @@ export function migrate(input: string, output: string, target: string) {
       'batches',
       'rules',
       'reconciled',
+      'closures',
+      'pairs',
+      'receipts',
+      'audit',
       'sqlite_sequence',
     ]) {
       const rows = (db: DatabaseSync) =>

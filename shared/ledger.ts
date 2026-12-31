@@ -1,6 +1,9 @@
 import type { Account, Entry, Category } from './model.ts'
 // [中文, English, profit-and-loss group]. Amounts are always signed integer cents.
 export const categories = {
+  split: ['已拆分', 'Split', 'internal'],
+  depreciation: ['账面折旧', 'Book depreciation', 'expense'],
+  loanInterest: ['贷款利息', 'Loan interest', 'expense'],
   pending: ['待分类', 'Uncategorized', 'pending'],
   sales: ['销售与服务', 'Sales & services', 'income'],
   interest: ['利息收入', 'Interest earned', 'income'],
@@ -24,9 +27,10 @@ export const categories = {
   equipment: ['设备及其他资产', 'Equipment & other assets', 'excluded'],
   loan: ['借款与偿还本金', 'Loan principal', 'excluded'],
 } as const
-export const categoryKeys = Object.keys(categories) as Category[]
+export const allKeys = Object.keys(categories) as Category[]
+export const categoryKeys: Category[] = allKeys.filter((k) => k !== 'split' && k !== 'depreciation')
 export const isCategory = (value: unknown): value is Category =>
-  typeof value === 'string' && Object.hasOwn(categories, value)
+  typeof value === 'string' && categoryKeys.includes(value as Category)
 export const validDate = (s: unknown): s is string =>
   typeof s === 'string' &&
   /^\d{4}-\d\d-\d\d$/.test(s) &&
@@ -69,6 +73,7 @@ export function totals(rows: Entry[]) {
     excluded = 0
   const groups: Partial<Record<Category, number>> = {}
   for (const { category, amount, debit, credit } of rows) {
+    if (category === 'split') continue
     const group = categories[category][2]
     groups[category] = (groups[category] || 0) + amount
     const value = Math.abs(amount)
@@ -83,11 +88,24 @@ export function totals(rows: Entry[]) {
   }
   return { income, expense, profit: income - expense, pending, excluded, groups }
 }
+// A first statement can establish an earlier start on accounts with inferred dates.
+export function statementBalance(
+  account: Account,
+  rows: Pick<Entry, 'account' | 'date' | 'amount'>[],
+  month: string,
+) {
+  const effective =
+    account.configured || account.start.slice(0, 7) <= month
+      ? account
+      : { ...account, start: month + '-01' }
+  return balance(effective, rows, month)
+}
 export function balance(
   account: Account,
   rows: Pick<Entry, 'account' | 'date' | 'amount'>[],
   month: string,
 ) {
+  if (month < account.start.slice(0, 7)) return { opening: 0, change: 0, closing: 0 }
   const factor = account.type === 'credit' ? -1 : 1
   let opening = account.opening,
     change = 0

@@ -152,11 +152,15 @@ function App() {
         )}
       </>
     )
+  const firstYear = Math.min(+currentYear, ...book.accounts.map((a) => Number(a.start.slice(0, 4))))
   const years = Array.from(
     new Set([
       currentYear,
       String(+currentYear - 1),
       year,
+      ...Array.from({ length: +currentYear - firstYear }, (_, i) => String(firstYear + i)),
+      ...book.closed,
+      ...book.accounts.map((a) => a.start.slice(0, 4)),
       ...book.entries.map((r) => r.date.slice(0, 4)),
     ]),
   )

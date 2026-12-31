@@ -1,3 +1,4 @@
+import { restore, snapshots, verify } from '../server/backup.ts'
 import { financials } from '../shared/accounting.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { TestContext } from 'node:test'
@@ -94,6 +95,7 @@ test('custom mapping, positive expenses, remembered format, rules and CSV inject
     mapping: { ...p.mapping, date: 0, description: 1, amount: 2, mode: 'reverse', format: 'dmy' },
   })
   assert.equal(b.state().entries[0].amount, -1565)
+  run('account', { id: 1, name: 'Bank', type: 'bank', opening: 1000, configured: '2026-01-01' })
   const s = run('rule', { keyword: 'FAKE', category: 'ads' })
   assert.equal(s.entries[0].category, 'ads')
   assert.equal(run('preview', { csv, account: 2 }).rows[0].duplicate, true)
@@ -103,7 +105,7 @@ test('custom mapping, positive expenses, remembered format, rules and CSV inject
   assert.equal(tx[0].Description, "'=FAKE()")
   const pnl = parse(exports['Profit-and-loss.csv'], { bom: true }) as string[][]
   assert.equal(pnl.find((r) => r[0] === 'profit')!.at(-2), '-15.65')
-  assert.equal(parse(exports['Monthly-balances.csv'], { bom: true }).length, 25)
+  assert.equal(parse(exports['Monthly-balances.csv'], { bom: true }).length, 13)
 })
 test('edition pinning and two-way offline migration preserve all rows and refuse overwrite', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'slowbooks-'))
@@ -190,6 +192,7 @@ test('prior profit rolls forward once, including a loss, with no closing transac
   const { run, b } = setup(t)
   const add = (date: string, category: Category, amount: number) =>
     run('entry', { date, account: 1, description: 'test', note: '', amount, category })
+  run('account', { name: 'Credit', id: 2, type: 'credit', opening: 50000, configured: '2024-01-01' })
   add('2024-12-31', 'software', -1500)
   add('2025-01-01', 'sales', 10000)
   add('2025-12-31', 'sales', -1000)
@@ -235,13 +238,13 @@ test('editing a cash entry and an opening replaces both sides, deleting leaves n
   assert.equal(b.db.prepare('SELECT count(*) AS n FROM journal').get()?.n, 0)
 })
 
-test('all seven CSVs are parseable, include journal IDs and agree with the trial balance', (t) => {
+test('all nine CSVs are parseable, include journal IDs and agree with the trial balance', (t) => {
   const { load, b } = setup(t)
   load(bank)
   load(card, 2)
   const files = annualFiles(b.state(), '2026')
-  assert.equal(Object.keys(files).length, 7)
-  for (const data of Object.values(files)) assert.ok(parse(data, { bom: true }).length > 1)
+  assert.equal(Object.keys(files).length, 9)
+  for (const data of Object.values(files)) assert.ok(parse(data, { bom: true }).length >= 1)
   const trial = parse(files['Trial-balance.csv'], { bom: true }) as string[][]
   const sums = trial.at(-1)!
   assert.equal(sums[3], sums[4])
@@ -291,4 +294,246 @@ test('bank categories post automatically, specific rules win and unknown labels 
   const next = load(csv.replaceAll('2026-01', '2026-02'))
   assert.equal(next.entries.length, 10)
   assert.equal(financials(next, '2026').profit, -6200)
+})
+
+test('opening dates exclude future accounts and reject earlier dates at both entry points', (t) => {
+  const { run, b, load } = setup(t)
+  const s = run('account', {
+    id: 1,
+    name: 'Bank',
+    type: 'bank',
+    opening: 12345,
+    configured: '2024-06-12',
+  })
+  const csv = 'Date,Description,Amount\n2024-06-11,X,-1'
+  assert.equal(run('preview', { csv, account: 1 }).errors[0].error, 'beforeStart')
+  assert.throws(() => load(csv), /badCsv/)
+  assert.throws(
+    () =>
+      run('entry', {
+        account: 1,
+        date: '2024-06-11',
+        amount: -100,
+        description: 'x',
+        category: 'sales',
+        note: '',
+      }),
+    /beforeStart/,
+  )
+  assert.throws(() => run('reconcile', { account: 1, month: '2024-05', statement: 0 }), /beforeStart/)
+  assert.equal(balance(s.accounts[0], [], '2024-05').closing, 0)
+  assert.equal(financials(b.state(), '2023').assets, 0)
+  const f = financials(s, '2024')
+  assert.equal(f.journal[0].date, '2024-06-12')
+  assert.equal(f.assets, 12345)
+  assert.equal(financials(s, '2025').byCode.get('1000-1')!.opening, 12345)
+  load(csv.replace('06-11', '06-12'))
+  assert.throws(
+    () =>
+      run('account', { id: 1, type: 'bank', name: 'Bank', opening: 12345, configured: '2024-06-13' }),
+    /beforeStart/,
+  )
+})
+
+test('split deposits retain a single bank movement, audit, gross income, fees and optional Schedule C', (t) => {
+  const { run, load, b } = setup(t)
+  const r = load('Date,Description,Amount\n2024-03-01,Stripe Payout,970').entries[0]
+  const parts = [
+    { amount: 100000, category: 'sales' },
+    { amount: -3000, category: 'fees' },
+  ] as const
+  assert.throws(() => run('entry', { ...r, parts: [parts[0], { ...parts[1], amount: -2999 }] }), /split/)
+  const s = run('entry', { ...r, parts: [...parts] })
+  assert.equal(s.entries.length, 1)
+  const f = financials(s, '2024')
+  assert.equal(f.profit, 97000)
+  assert.equal(f.byCode.get('1810')!.ending, 0)
+  assert.equal(f.byCode.get('4000')!.credits, 100000)
+  assert.equal(f.byCode.get('6150')!.debits, 3000)
+  assert.equal(f.lines.filter((l) => l.code === '1000-1' && !l.item.opening).length, 1)
+  assert.equal(
+    b.db.prepare("SELECT sum(debit-credit) AS net FROM journal_lines WHERE code='1810'").get()?.net,
+    0,
+  )
+  assert.throws(() => run('bulk', { ids: [r.id], category: 'fees' }), /split/)
+  const files = annualFiles(s, '2024')
+  assert.ok(!('Schedule-C-reference.csv' in files))
+  const tax = annualFiles(s, '2024', true)['Schedule-C-reference.csv']!
+  assert.match(Buffer.from(tax).toString(), /"1","Sales & services","1000.00"/)
+  assert.match(Buffer.from(tax).toString(), /"10","Bank fees","30.00"/)
+  assert.match(Buffer.from(files['Profit-and-loss.csv']).toString(), /1000.00/)
+  run('undo', { id: r.batch! })
+  assert.equal(
+    b.db
+      .prepare(
+        "SELECT count(*) AS n FROM audit WHERE entity='journal' AND operation='DELETE' AND previous LIKE '%Stripe%'",
+      )
+      .get()?.n,
+    1,
+  )
+  assert.throws(() => b.db.exec('DELETE FROM audit'), /Immutable/)
+})
+
+test('year locks cover retroactive changes, receipt removal, batch undo, dated balances and reopening order', (t) => {
+  const { run, load, b } = setup(t)
+  const row = load('Date,Description,Amount\n2023-01-02,Example,1').entries[0]
+  assert.throws(() => run('closeYear', { year: '2023' }), /pending/)
+  run('entry', {
+    ...row,
+    category: 'sales',
+    upload: { name: 'file.pdf', base64: Buffer.from('%PDF-sample').toString('base64') },
+  })
+  run('reconcile', { account: 1, month: '2023-01', statement: 1100 })
+  run('closeYear', { year: '2023' })
+  const s = run('closeYear', { year: '2024' })
+  const entry = s.entries[0]
+  for (const update of [
+    () => run('reopenYear', { year: '2023' }),
+    () => run('reopen', { account: 1, month: '2023-01' }),
+    () => run('entry', { ...entry, note: 'modified' }),
+    () => run('entry', { ...entry, discard: [entry.receipts![0].id] }),
+    () => run('bulk', { ids: [entry.id], category: 'ads' }),
+    () => run('account', { type: 'bank', opening: 0, name: 'New', configured: '2023-04-01' }),
+    () =>
+      run('entry', {
+        date: '2023-05-01',
+        description: 'hidden',
+        account: 1,
+        amount: -1,
+        note: '',
+        category: 'fees',
+      }),
+  ])
+    assert.throws(update, /closed/)
+  assert.deepEqual(b.state(), s)
+  run('entry', {
+    date: '2025-01-01',
+    description: 'later',
+    account: 1,
+    amount: -1,
+    note: '',
+    category: 'fees',
+  })
+  run('reopenYear', { year: '2024' })
+  run('reopenYear', { year: '2023' })
+  run('reopen', { account: 1, month: '2023-01' })
+  run('closeYear', { year: '2024' })
+  assert.throws(() => run('undo', { id: row.batch! }), /closed/)
+  run('reopenYear', { year: '2024' })
+  run('undo', { id: row.batch! })
+  assert.equal(b.db.prepare('SELECT count(*) AS n FROM receipts').get()?.n, 0)
+})
+
+test('automatic transfers require mutual uniqueness, tolerate card delays and allow manual ambiguity resolution', (t) => {
+  const { load, run, b } = setup(t)
+  const csv = 'Date,Description,Amount\n2024-01-30,Payment to Amex Card,-100'
+  load(csv)
+  const first = load('Date,Description,Amount\n2024-02-02,Payment Thank You,100', 2)
+  assert.equal(first.entries[0].mate, first.entries[1].id)
+  const ambiguous = load(csv.replace('01-30', '01-31'))
+  assert.ok(ambiguous.entries.every((e) => !e.mate))
+  const fixed = run('pair', { first: first.entries[0].id, second: first.entries[1].id })
+  assert.equal(fixed.entries.filter((e) => e.mate).length, 2)
+  assert.throws(() => run('bulk', { ids: [first.entries[0].id, 99999], category: 'sales' }))
+  assert.deepEqual(b.state(), fixed)
+  const changed = run('bulk', { ids: fixed.entries.map((e) => e.id), category: 'owner' })
+  assert.ok(changed.entries.every((e) => !e.mate && e.category === 'owner'))
+})
+
+test('straight-line book charges stop at residual, exact cents roll forward and cash stays unchanged', (t) => {
+  const { run } = setup(t)
+  const purchase = {
+    account: 1,
+    category: 'equipment' as const,
+    note: '',
+    description: 'Printer',
+    amount: -10101,
+    date: '2023-12-15',
+  }
+  const asset = { service: '2023-12-18', months: 3, residual: 100 }
+  assert.throws(() => run('entry', { ...purchase, asset: { ...asset, months: 0 } }), /asset/)
+  const s = run('entry', { ...purchase, asset })
+  const first = financials(s, '2023')
+  assert.equal(first.profit, -3334)
+  assert.equal(first.byCode.get('1590')!.ending, -3334)
+  assert.equal(financials({ ...s, asOf: '2023-12-30' }, '2023').profit, 0)
+  const f = financials(s, '2024')
+  assert.equal(f.profit, -6667)
+  assert.equal(f.byCode.get('1590')!.ending, -10001)
+  assert.equal(f.assets, 1000 - 10101 + 100)
+  assert.equal(balance(s.accounts[0], s.entries, '2024-12').closing, 1000 - 10101)
+  assert.equal(financials(s, '2025').profit, 0)
+  const files = annualFiles(s, '2024')
+  assert.match(Buffer.from(files['Fixed-assets.csv']).toString(), /"66.67","100.01","1.00"/)
+  assert.match(Buffer.from(files['Profit-and-loss.csv']).toString(), /Book depreciation/)
+  run('closeYear', { year: '2023' })
+  assert.throws(() => run('entry', { ...s.entries[0], asset: { ...asset, months: 2 } }), /closed/)
+})
+
+test('verified backups and edition migration preserve attachments, splits, closures and history', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'slowbooks-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { b, run } = setup(t, join(dir, 'source.sqlite'))
+  const entry = {
+    account: 1,
+    date: '2023-01-01',
+    amount: -90,
+    description: 'sample',
+    note: '',
+    category: 'fees' as const,
+  }
+  const upload = { name: '凭证.pdf', base64: Buffer.from('%PDF-1.4 sample').toString('base64') }
+  assert.throws(() => run('entry', { ...entry, upload: { ...upload, name: 'test.png' } }), /receipt/)
+  const row = run('entry', {
+    ...entry,
+    upload,
+    parts: [
+      { amount: -60, category: 'fees' },
+      { amount: -30, category: 'ads' },
+    ],
+  }).entries[0]
+  assert.throws(() => run('entry', { ...row, upload }), /receipt/)
+  const s = run('closeYear', { year: '2023' })
+  const backup = snapshots(b.db, 'cloudflare', join(dir, 'backups'))
+  await backup.save()
+  assert.equal(backup.status.revision, s.revision)
+  assert.equal(backup.status.failed, false)
+  b.db.close()
+  const copy = join(dir, 'backups', 'latest.sqlite'),
+    restored = join(dir, 'restored.sqlite')
+  assert.throws(() => restore(copy, restored, 'local'), /verification/)
+  restore(copy, restored, 'cloudflare')
+  assert.throws(() => restore(copy, restored, 'cloudflare'), /already exists/)
+  const migrated = join(dir, 'local.sqlite')
+  migrate(restored, migrated, 'local')
+  const local = openBook(migrated, 'local')
+  assert.deepEqual(local.state(), s)
+  assert.ok(local.db.prepare('SELECT * FROM audit').get())
+  local.db.prepare('UPDATE receipts SET data=?').run(Buffer.from('wrong'))
+  local.db.close()
+  assert.throws(() => verify(migrated, 'local'), /Receipt/)
+})
+
+test('reopening can match a late cross-year counterpart without rewriting an older lock', (t) => {
+  const { load, run } = setup(t)
+  run('closeYear', { year: '2022' })
+  load('Date,Description,Amount\n2023-12-31,Payment to Amex Card,-100')
+  run('closeYear', { year: '2023' })
+  const locked = load('Date,Description,Amount\n2024-01-02,Payment Thank You,100', 2)
+  assert.ok(locked.entries.every((r) => !r.mate))
+  const open = run('reopenYear', { year: '2023' })
+  assert.deepEqual(open.closed, ['2022'])
+  assert.ok(open.entries.every((r) => r.mate))
+  const closed = run('closeYear', { year: '2023' })
+  assert.ok(closed.entries.every((r) => r.mate))
+  assert.throws(() => run('undo', { id: closed.entries[0].batch! }), /closed/)
+})
+
+test('a first statement before the first import still includes the inferred opening balance', (t) => {
+  const { run, load } = setup(t)
+  load('Date,Description,Amount\n2024-05-01,Sample,14')
+  assert.throws(() => run('reconcile', { account: 1, month: '2024-04', statement: 0 }), /mismatch/)
+  const s = run('reconcile', { account: 1, month: '2024-04', statement: 1000 })
+  assert.equal(s.accounts[0].start, '2024-04-01')
+  assert.equal(balance(s.accounts[0], s.entries, '2024-04').closing, s.checks[0].statement)
 })

@@ -95,6 +95,21 @@ export function errorText(code: string, t: Translate) {
     size: ['每次请导入 1 到 10,000 条记录，文件不超过 5 MB。', 'Select 1–10,000 rows, up to 5 MB.'],
     account: ['请先添加账户', 'Add an account first.'],
     duplicateAccount: ['账户名称已存在', 'Account already exists.'],
+    beforeStart: ['日期早于账户期初，请检查期初日期。', 'Date precedes the opening balance.'],
+    closed: [
+      '年度已锁定。请在年末检查中从最近年度开始重开。',
+      'Year locked. Reopen the latest year in Year-end.',
+    ],
+    pending: ['请先处理截至该年的待分类交易。', 'Resolve pending entries through year-end first.'],
+    asset: ['请检查启用日期、折旧月数和残值。', 'Check service date, months and residual value.'],
+    receipt: [
+      '请选择未重复的 PDF、PNG 或 JPEG，最大 6 MB。',
+      'Choose a unique PDF, PNG or JPEG up to 6 MB.',
+    ],
+    split: [
+      '请核对拆分金额和分类，合计必须等于流水金额。',
+      'Check categories and verify the split adds up.',
+    ],
     locked: ['这段时间已对账，请先撤销对应对账。', 'Period locked. Reopen it first.'],
     latest: ['请从最近一次对账开始撤销。', 'Reopen the latest statement first.'],
     mismatch: ['余额不一致，请检查流水和期初余额。', 'Check transactions and opening balance.'],
@@ -114,6 +129,7 @@ export function errorText(code: string, t: Translate) {
   }
   return t(...(messages[code] || ['请检查必填项及金额格式。', 'Check required fields and amounts.']))
 }
+export function api(action: `audit/${number}`): Promise<import('./review.tsx').HistoryPage>
 export function api(action: 'state'): Promise<Book & { mode: Mode }>
 export function api(action: 'preview', data: ImportData & { revision: number }): Promise<Preview>
 export function api(action: 'login' | 'logout', data: object): Promise<void>
@@ -200,14 +216,16 @@ export function AccountSelect({ all = false, ...props }: SelectProps & { all?: b
 }
 export function CategorySelect({
   all = false,
+  splitPart = false,
   excludePending = false,
   ...props
-}: SelectProps & { all?: boolean; excludePending?: boolean }) {
+}: SelectProps & { all?: boolean; splitPart?: boolean; excludePending?: boolean }) {
   const { cat, t } = useApp()
   return (
     <Select aria-label={t('分类', 'Category')} {...props}>
       {all && <option value="">{t('全部分类', 'All categories')}</option>}
       {categoryKeys
+        .filter((k) => !splitPart || !['pending', 'transfer', 'equipment'].includes(k))
         .filter((k) => !excludePending || k !== 'pending')
         .map((k) => (
           <option key={k} value={k}>

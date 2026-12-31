@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { snapshots } from './backup.ts'
 import type { openBook } from './book.ts'
 import type { Mode, Requests } from '../shared/model.ts'
 export interface Identity {
@@ -45,7 +46,11 @@ const types: Record<string, string> = {
   html: 'text/html',
   svg: 'image/svg+xml',
 }
-export function app(book: ReturnType<typeof openBook>, auth: Identity) {
+export function app(
+  book: ReturnType<typeof openBook>,
+  auth: Identity,
+  backups?: ReturnType<typeof snapshots>,
+) {
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -73,6 +78,26 @@ export function app(book: ReturnType<typeof openBook>, auth: Identity) {
       }
       if (path === '/api/state' && req.method === 'GET')
         return json(200, { ...book.state(), mode: auth.mode })
+      if (req.method === 'GET' && /^\/api\/receipt\/\d+$/.test(path)) {
+        const file = book.db
+          .prepare('SELECT name,data FROM receipts WHERE id=?')
+          .get(Number(path.split('/').at(-1)))
+        if (!file || !(file.data instanceof Uint8Array)) return json(404, {})
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Disposition':
+            "attachment; filename*=UTF-8''" +
+            encodeURIComponent(String(file.name)).replaceAll("'", '%27'),
+        })
+        return res.end(file.data)
+      }
+      if (req.method === 'GET' && /^\/api\/audit\/\d+$/.test(path)) {
+        const cursor = Number(path.split('/').at(-1)) || Number.MAX_SAFE_INTEGER
+        return json(200, {
+          backup: backups?.status,
+          rows: book.db.prepare('SELECT * FROM audit WHERE id<? ORDER BY id DESC LIMIT 51').all(cursor),
+        })
+      }
       if (!post) return json(404, {})
       return json(
         200,

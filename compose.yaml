@@ -10,9 +10,13 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - ledger:/app/data
+      - snapshots:/app/backups
+    environment:
+      BACKUP_DIR: /app/backups
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
 volumes:
   ledger:
+  snapshots:

@@ -1,5 +1,5 @@
-import type { Account, Book, Category } from './model.ts'
-import { categories, categoryKeys, kindOf, type Kind } from './ledger.ts'
+import type { Account, Book, Category, Entry } from './model.ts'
+import { categories, allKeys, kindOf, type Kind } from './ledger.ts'
 
 export type Name = readonly [string, string]
 export interface Subject {
@@ -18,6 +18,9 @@ export const kindNames: Record<Kind, Name> = {
 export const offsets: Record<Category | 'opening', string> = {
   opening: '3000',
   pending: '1900',
+  split: '1810',
+  depreciation: '6800',
+  loanInterest: '6210',
   transfer: '1800',
   owner: '3100',
   personal: '3200',
@@ -43,6 +46,7 @@ export const offsets: Record<Category | 'opening', string> = {
 export const fundCode = (a: Pick<Account, 'id' | 'type'>) =>
   (a.type === 'bank' ? '1000-' : '2000-') + a.id
 const overrideNames: Partial<Record<Category, Name>> = {
+  split: ['拆分清算', 'Split clearing'],
   pending: ['待分类暂记', 'Suspense'],
   transfer: ['转账清算', 'Transfer clearing'],
   personal: ['业主个人消费', 'Personal draws'],
@@ -54,9 +58,8 @@ function subject(code: string, name: Name): Subject {
 export function chart(accounts: Account[]) {
   return [
     ...accounts.map((a) => subject(fundCode(a), [a.name, a.name])),
-    ...categoryKeys.map((k) =>
-      subject(offsets[k], overrideNames[k] ?? [categories[k][0], categories[k][1]]),
-    ),
+    ...allKeys.map((k) => subject(offsets[k], overrideNames[k] ?? [categories[k][0], categories[k][1]])),
+    subject('1590', ['累计折旧', 'Accumulated depreciation']),
     subject('3000', ['期初权益', 'Opening equity']),
     subject('3300', ['以前年度留存收益', 'Retained earnings']),
   ].sort((a, b) => a.code.localeCompare(b.code))
@@ -66,7 +69,8 @@ export function sides(fund: string, category: Category | 'opening', amount: numb
   return amount > 0 ? { debit: fund, credit: offset } : { debit: offset, credit: fund }
 }
 export interface JournalItem {
-  id: number
+  id: number | string
+  source?: number
   date: string
   description: string
   note: string
@@ -92,7 +96,7 @@ export const normal = (kind: Kind, value: number) =>
 // All internal net balances are debit-positive. Only presentation changes the normal sign.
 // Close prior revenue/expenses into retained earnings at the reporting boundary.
 export function financials(book: Book, year: string) {
-  const accounts = chart(book.accounts)
+  const accounts = chart(book.accounts.filter((a) => a.start.slice(0, 4) <= year))
   const trial = accounts.map<Trial>((s) => ({ ...s, opening: 0, debits: 0, credits: 0, ending: 0 }))
   const byCode = new Map(trial.map((r) => [r.code, r]))
   const journal: JournalItem[] = []
@@ -110,15 +114,14 @@ export function financials(book: Book, year: string) {
     const target = row.kind === 'income' || row.kind === 'expense' ? byCode.get('3300')! : row
     target.opening += amount
   }
-  // Opening balances are undated and precede the first calendar period in this book.
-  const firstYear = book.entries.at(-1)?.date.slice(0, 4)
   for (const o of book.openings) {
-    carry(o.debit, o.cents)
-    carry(o.credit, -o.cents)
-    if (!firstYear || firstYear === year)
-      journal.push({ ...o, date: '', description: '', note: '', opening: true })
+    if (o.date > end) continue
+    if (o.date < start) {
+      carry(o.debit, o.cents)
+      carry(o.credit, -o.cents)
+    } else journal.push({ ...o, description: 'Opening balance', note: '', opening: true })
   }
-  for (const tx of book.entries) {
+  for (const tx of movements(book)) {
     if (tx.date > end) continue
     const cents = Math.abs(tx.amount)
     if (tx.date < start) {
@@ -127,7 +130,8 @@ export function financials(book: Book, year: string) {
       continue
     }
     journal.push({
-      id: tx.id,
+      id: tx.lineId ?? tx.id,
+      source: tx.id,
       date: tx.date,
       description: tx.description,
       note: tx.note,
@@ -137,10 +141,15 @@ export function financials(book: Book, year: string) {
       opening: false,
     })
   }
-  journal.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)
+  const order = new Intl.Collator('en', { numeric: true })
+  journal.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      Number(b.opening) - Number(a.opening) ||
+      order.compare(String(a.id), String(b.id)),
+  )
   for (const r of trial) r.ending = r.opening
   for (const item of journal) {
-    if (item.opening) continue
     const { debit, credit, cents } = item
     const dr = byCode.get(debit)!,
       cr = byCode.get(credit)!
@@ -185,3 +194,48 @@ export function financials(book: Book, year: string) {
   return { trial, byCode, statement, journal, lines, profit, assets, liabilities, equity, debit, credit }
 }
 export type Financials = ReturnType<typeof financials>
+
+// A split preserves the single bank posting. Its allocation legs clear 1810 to zero.
+// Asset schedules are derived from the purchase, so reading reports cannot double-post.
+export function movements(book: Book): Entry[] {
+  const result: Entry[] = []
+  for (const row of book.entries) {
+    result.push(row)
+    row.parts?.forEach(({ amount, category }, index) => {
+      result.push({
+        ...row,
+        parts: undefined,
+        amount,
+        category,
+        lineId: row.id + '-S' + (index + 1),
+        ...sides('1810', category, amount),
+      })
+    })
+    const a = row.asset
+    if (!a) continue
+    const [year, month] = a.service.split('-').map(Number)
+    const base = -row.amount - a.residual
+    let charged = 0
+    for (let i = 1; i <= a.months; i++) {
+      const date = new Date(Date.UTC(year, month + i - 1, 0)).toISOString().slice(0, 10)
+      if (date > book.asOf) break
+      const cumulative = Math.round((base * i) / a.months)
+      const amount = charged - cumulative
+      charged = cumulative
+      if (amount)
+        result.push({
+          ...row,
+          asset: undefined,
+          account: 0,
+          batch: null,
+          amount,
+          date,
+          category: 'depreciation',
+          lineId: row.id + '-D' + i,
+          note: 'Book depreciation',
+          ...sides('1590', 'depreciation', amount),
+        })
+    }
+  }
+  return result
+}

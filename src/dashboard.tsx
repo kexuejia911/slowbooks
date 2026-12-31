@@ -11,6 +11,7 @@ import {
   Info,
 } from 'lucide-react'
 import { useApp, money, monthName, months, Empty } from './core'
+import { movements } from '../shared/accounting.ts'
 import { totals, categories } from '../shared/ledger'
 import { Transactions } from './transactions'
 const palette = ['#128568', '#77ceae', '#7d92e6', '#edb366', '#b7c3cb']
@@ -264,9 +265,10 @@ function Expenses({ sum }: { sum: Summary }) {
 }
 export function Dashboard() {
   const { book, year, t, go, en } = useApp()
-  const rows = book.entries.filter((r) => r.date.startsWith(year))
+  const all = movements(book)
+  const rows = all.filter((r) => r.date.startsWith(year))
   const sum = totals(rows)
-  const previous = totals(book.entries.filter((r) => r.date.startsWith(String(+year - 1))))
+  const previous = totals(all.filter((r) => r.date.startsWith(String(+year - 1))))
   const series = months(year).map((month) => {
     const lines = rows.filter((r) => r.date.startsWith(month))
     return { ...totals(lines), label: monthName(month, en), rows: lines }
@@ -299,7 +301,7 @@ export function Dashboard() {
             <ArrowRight size={16} />
           </button>
         </div>
-        <Transactions rows={rows.slice(0, 6)} />
+        <Transactions rows={book.entries.filter((r) => r.date.startsWith(year)).slice(0, 6)} />
       </section>
     </>
   )

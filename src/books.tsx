@@ -24,24 +24,28 @@ import {
   money,
   today,
 } from './core'
-import { categories, balance, totals, cents } from '../shared/ledger'
+import { categories, balance, statementBalance, totals, cents } from '../shared/ledger'
+import { History } from './review'
+import { movements } from '../shared/accounting.ts'
 import { Transactions } from './transactions'
 
 export function AccountForm({ item }: { item?: DialogItems['account'] }) {
   const { t, save, book, fail } = useApp()
   const [type, setType] = useState(item?.type || 'bank')
   const [name, setName] = useState(item?.name || '')
+  const [configured, setDate] = useState(item?.id ? item.configured || '' : '')
   const [opening, setOpening] = useState(
     item?.id ? decimal(item.opening * (type === 'credit' ? -1 : 1)) : '0.00',
   )
-  const locked = book.checks.some((c) => c.account === item?.id)
+  const frozen = item?.id && item.start.slice(0, 4) <= (book.closed[0] || '')
+  const locked = frozen || book.checks.some((c) => c.account === item?.id)
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     const value = cents(opening)
     if (value === null) return fail('invalid')
     await save(
       'account',
-      { type, name, id: item?.id, opening: value },
+      { type, name, id: item?.id, opening: value, configured: configured || null },
       null,
       item?.next ? (result) => ({ key: 'import', item: result.accounts.at(-1) }) : null,
     )
@@ -52,6 +56,7 @@ export function AccountForm({ item }: { item?: DialogItems['account'] }) {
         <label>
           {t('账户名称', 'Account name')}
           <input
+            disabled={!!frozen}
             required
             maxLength={60}
             autoFocus
@@ -83,6 +88,22 @@ export function AccountForm({ item }: { item?: DialogItems['account'] }) {
             onChange={(e) => setOpening(e.target.value)}
           />
         </label>
+        <label>
+          {t('期初日期（可选）', 'Opening date (optional)')}
+          <input
+            type="date"
+            disabled={locked}
+            value={configured}
+            onChange={(e) => setDate(e.target.value)}
+          />
+          <small>
+            {t(
+              '留空自动采用最早流水或对账月份的月初',
+              'Defaults to the first month of activity or reconciliation',
+            )}
+            {item?.id && !configured ? ' · ' + item.start : ''}
+          </small>
+        </label>
         <small>
           {t(
             '请输入第一笔交易发生前的余额。完成对账后会锁定期初金额。',
@@ -103,7 +124,11 @@ export function AccountForm({ item }: { item?: DialogItems['account'] }) {
               {t('删除', 'Delete')}
             </button>
           )}
-          <Save>{item?.next ? t('保存并导入', 'Save & import') : null}</Save>
+          {frozen ? (
+            <small>{t('已年度关账', 'Closed year')}</small>
+          ) : (
+            <Save>{item?.next ? t('保存并导入', 'Save & import') : null}</Save>
+          )}
         </footer>
       </form>
     </Modal>
@@ -237,9 +262,10 @@ export function Reconcile() {
     )
   const check = book.checks.find((c) => c.account === id && c.month === month)
   const last = book.checks.find((c) => c.account === id)?.month || ''
-  const b = balance(a, book.entries, month)
+  const b = statementBalance(a, book.entries, month)
   const statement = check?.statement ?? cents(input)
   const rows = book.entries.filter((r) => r.account === id && r.date.startsWith(month))
+  const frozen = month.slice(0, 4) <= (book.closed[0] || '')
   const same = statement === b.closing && !!month
   return (
     <>
@@ -259,7 +285,7 @@ export function Reconcile() {
             {t('自然月', 'Calendar month')}
             <input
               type="month"
-              min="1900-01"
+              min={a.configured?.slice(0, 7) || '1900-01'}
               max="2199-12"
               value={month}
               onChange={(e) => {
@@ -290,7 +316,7 @@ export function Reconcile() {
           <div className="inline">
             <CheckCircle2 className="positive" />
             {t('已对账', 'Reconciled')} · {money(check.statement)}
-            {last === month && (
+            {!frozen && last === month && (
               <button
                 disabled={demo}
                 onClick={() =>
@@ -303,6 +329,8 @@ export function Reconcile() {
               </button>
             )}
           </div>
+        ) : frozen ? (
+          <p>{t('该年度已关账', 'This year is closed')}</p>
         ) : last && month <= last ? (
           <p>
             {t(
@@ -367,7 +395,7 @@ export function Reconcile() {
 }
 export function ProfitLoss() {
   const { book, year, t, cat, go } = useApp()
-  const rows = book.entries.filter((r) => r.date.startsWith(year)),
+  const rows = movements(book).filter((r) => r.date.startsWith(year)),
     sum = totals(rows)
   return (
     <>
@@ -379,8 +407,8 @@ export function ProfitLoss() {
         </div>
         <p>
           {t(
-            '导出包内含 7 份英文 CSV，覆盖流水、逐月损益、余额与对账记录，以及全部复式报表。金额均为美元。',
-            'The ZIP includes seven CSV files covering transactions, monthly P&L, reconciliation and the full set of ledger reports in USD.',
+            '美元资料包含流水、逐月损益、对账、复式报表、固定资产及年末检查清单。',
+            'The USD export includes transactions, monthly P&L, reconciliation, ledger reports, assets and a year-end checklist.',
           )}
         </p>
         {sum.pending > 0 && (
@@ -428,13 +456,15 @@ export function ProfitLoss() {
                 <div className="list-item" key={k}>
                   <div className="grow">{cat(k)}</div>
                   <b>{money(sum.groups[k]! * (g === 'expense' ? -1 : 1))}</b>
-                  <button
-                    className="icon"
-                    aria-label={cat(k)}
-                    onClick={() => go('transactions', { period: year, category: k })}
-                  >
-                    <ChevronRight size={16} />
-                  </button>
+                  {k !== 'depreciation' && (
+                    <button
+                      className="icon"
+                      aria-label={cat(k)}
+                      onClick={() => go('transactions', { period: year, category: k })}
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  )}
                 </div>
               ))}
             </section>
@@ -476,6 +506,7 @@ export function Setup({ item }: { item?: DialogItems['setup'] }) {
             autoFocus
             required
             maxLength={60}
+            disabled={!!book.closed.length}
             placeholder="My Company LLC"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -485,8 +516,13 @@ export function Setup({ item }: { item?: DialogItems['setup'] }) {
           USD · <ShieldCheck size={16} />
           {mode === 'cloudflare' ? 'Cloudflare Access' : t('本地登录', 'Local login')}
         </div>
+        {!demo && <History />}
         <footer>
-          <Save>{demo ? t('创建账本', 'Create book') : t('保存', 'Save')}</Save>
+          {book.closed.length ? (
+            <small>{t('已关账，账本名称锁定', 'Book name locked after closing')}</small>
+          ) : (
+            <Save>{demo ? t('创建账本', 'Create book') : t('保存', 'Save')}</Save>
+          )}
         </footer>
       </form>
     </Modal>

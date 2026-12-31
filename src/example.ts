@@ -36,17 +36,20 @@ export function example(year: string): Book {
       add(27, 'Adobe Creative Cloud', -59.99, 'software')
       add(28, 'Stripe Payout', 1840, 'sales', 1)
     }
+  const start = String(+year - 1) + '-01-01'
   return {
+    closed: [],
+    asOf: year + '-12-31',
     name: 'Northstar LLC',
     revision: 0,
-    openings: [{ id: 1, cents: 480000, debit: '1000-1', credit: '3000' }],
+    openings: [{ id: 1, date: start, cents: 480000, debit: '1000-1', credit: '3000' }],
     entries,
     checks: [],
     rules: [],
     batches: [],
     accounts: [
-      { id: 1, name: 'Chase Checking', type: 'bank', opening: 480000 },
-      { id: 2, name: 'Amex Business', type: 'credit', opening: 0 },
+      { id: 1, start, configured: start, name: 'Chase Checking', type: 'bank', opening: 480000 },
+      { id: 2, start, configured: start, name: 'Amex Business', type: 'credit', opening: 0 },
     ],
   }
 }

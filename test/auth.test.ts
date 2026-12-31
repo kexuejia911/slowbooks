@@ -61,6 +61,8 @@ test('Access accepts only signed, current tokens for this team, app and owner', 
     assert.equal((await call('state', await token(override))).status, 403)
   assert.equal((await call('state', { 'cf-access-authenticated-user-email': cf.CF_EMAIL })).status, 403)
   assert.equal((await call('login', {}, {})).status, 403)
+  for (const endpoint of ['receipt/1', 'audit/0']) assert.equal((await call(endpoint)).status, 403)
+  assert.equal((await call('audit/0', await token())).status, 200)
 })
 test('local sign-in, cookie lifetime, cross-site request protection and logout', async (t) => {
   const password = randomUUID(),
@@ -80,6 +82,33 @@ test('local sign-in, cookie lifetime, cross-site request protection and logout',
     (await call('setup', { cookie, 'x-slowbooks': '' }, { name: 'bad', revision: 0 })).status,
     400,
   )
+  for (const endpoint of ['receipt/1', 'audit/0']) assert.equal((await call(endpoint)).status, 401)
+  assert.equal(
+    (await call('account', { cookie }, { revision: 0, name: 'Bank', type: 'bank', opening: 0 })).status,
+    200,
+  )
+  const data = Buffer.from('%PDF-1.4 sample')
+  const response = await call(
+    'entry',
+    { cookie },
+    {
+      revision: 1,
+      date: '2024-01-02',
+      account: 1,
+      description: 'sample',
+      category: 'fees',
+      amount: -123,
+      upload: { name: '样本.pdf', base64: data.toString('base64') },
+    },
+  )
+  assert.equal(response.status, 200)
+  assert.ok(!(await response.text()).includes(data.toString('base64')))
+  const file = await call('receipt/1', { cookie })
+  assert.match(file.headers.get('content-disposition')!, /^attachment;/)
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), data)
+  const history = await call('audit/0', { cookie })
+  assert.match(await history.text(), /receipts/)
   assert.equal((await call('logout', { cookie }, {})).status, 200)
+  assert.equal((await call('receipt/1', { cookie })).status, 401)
   assert.equal((await call('state', { cookie })).status, 401)
 })

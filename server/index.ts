@@ -2,6 +2,7 @@ import type { Identity } from './http.ts'
 import { mkdirSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+import { snapshots } from './backup.ts'
 import { app } from './http.ts'
 import { openBook } from './book.ts'
 export function start(auth: (env: NodeJS.ProcessEnv) => Identity) {
@@ -13,8 +14,32 @@ export function start(auth: (env: NodeJS.ProcessEnv) => Identity) {
   const book = openBook(resolve(dir, 'slowbooks.sqlite'), identity.mode)
   const host = process.env.HOST || '127.0.0.1',
     port = Number(process.env.PORT || 3000)
-  const server = app(book, identity).listen(port, host, () =>
+  const backups = snapshots(
+    book.db,
+    identity.mode,
+    resolve(process.env.BACKUP_DIR || resolve(dir, 'backups')),
+  )
+  const tick = () => {
+    const rev = book.config().revision
+    if (
+      rev &&
+      (rev !== backups.status.revision ||
+        backups.status.verified.slice(0, 10) !== new Date().toISOString().slice(0, 10))
+    )
+      return backups.save()
+  }
+  void tick()
+  const timer = setInterval(tick, 30000)
+  const server = app(book, identity, backups).listen(port, host, () =>
     console.log('SlowBooks', identity.mode, host, port),
   )
-  for (const event of ['SIGTERM', 'SIGINT']) process.on(event, () => server.close(() => book.db.close()))
+  for (const event of ['SIGTERM', 'SIGINT'])
+    process.on(event, () =>
+      server.close(async () => {
+        clearInterval(timer)
+        await backups.finish()
+        await tick()
+        book.db.close()
+      }),
+    )
 }

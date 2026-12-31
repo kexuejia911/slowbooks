@@ -10,6 +10,7 @@ import {
 } from '../shared/accounting.ts'
 import { useApp, Select, money, Pages, Empty, dateLabel } from './core'
 import { download } from './reports'
+import { YearEnd } from './review'
 import { ProfitLoss } from './books'
 
 const tabs = {
@@ -19,6 +20,7 @@ const tabs = {
   journal: ['日记账', 'Journal'],
   ledger: ['总账', 'General ledger'],
   chart: ['会计科目', 'Chart of accounts'],
+  review: ['年末检查', 'Year-end'],
 } as const
 type Tab = keyof typeof tabs
 type Props = { f: Financials; inspect: (code: string) => void }
@@ -192,7 +194,7 @@ function Journal({ f }: { f: Financials }) {
               {f.journal.slice(p * 25, p * 25 + 25).map((j) => (
                 <tr key={j.id}>
                   <td>
-                    {j.opening ? t('期初', 'Opening') : dateLabel(j.date, en)}
+                    {dateLabel(j.date, en)}
                     <small>#{j.id}</small>
                   </td>
                   <td>
@@ -204,7 +206,7 @@ function Journal({ f }: { f: Financials }) {
                         onClick={() =>
                           open(
                             'entry',
-                            book.entries.find((e) => e.id === j.id),
+                            book.entries.find((e) => e.id === j.source),
                           )
                         }
                       >
@@ -297,7 +299,10 @@ function GeneralLedger({ f, code, inspect }: Props & { code: string }) {
 }
 
 export function Reports() {
-  const { book, t, year, demo, go } = useApp()
+  const { book, t, year, demo, go, fail } = useApp()
+  const [tax, setTax] = useState(false)
+  const [receipts, setReceipts] = useState(false)
+  const [working, setWorking] = useState(false)
   const { label } = useNames()
   const [tab, setTab] = useState<Tab>('profit')
   const [code, setCode] = useState('')
@@ -318,11 +323,49 @@ export function Reports() {
             </button>
           ))}
         </div>
-        <button className="primary" onClick={() => download(book, year, demo)}>
-          <Download size={16} />
-          {t('导出会计资料包', 'Export accountant ZIP')}
-        </button>
+        <div className="export-options">
+          <label className="check">
+            <input type="checkbox" checked={tax} onChange={(e) => setTax(e.target.checked)} />
+            {t('附 Schedule C 参考表', 'Include Schedule C reference')}
+          </label>
+          {book.entries.some((r) => r.date.startsWith(year) && r.receipts?.length) && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={receipts}
+                onChange={(e) => setReceipts(e.target.checked)}
+              />
+              {t('附原始凭证', 'Include receipts')}
+            </label>
+          )}
+          <button
+            disabled={working}
+            className="primary"
+            onClick={async () => {
+              setWorking(true)
+              try {
+                await download(book, year, demo, tax, receipts)
+              } catch {
+                fail('network')
+              } finally {
+                setWorking(false)
+              }
+            }}
+          >
+            <Download size={16} />
+            {t('导出会计资料包', 'Export accountant ZIP')}
+          </button>
+        </div>
       </div>
+      {tax && (
+        <small>
+          {t(
+            '采用 2026 年 Schedule C 行号，金额为账面值，适用性及扣除额请会计复核。',
+            '2026 Schedule C line references with book amounts. Ask your accountant to verify applicability and deductions.',
+          )}
+        </small>
+      )}
+      {tab === 'review' && <YearEnd />}
       {clearing !== 0 && (
         <button className="notice" onClick={() => inspect('1800')}>
           {t(

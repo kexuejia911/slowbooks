@@ -7,8 +7,28 @@ export interface Account {
   name: string
   type: 'credit' | 'bank'
   opening: number
+  start: string
+  configured: string | null
+}
+export interface Part {
+  category: Category
+  amount: number
+}
+export interface Asset {
+  service: string
+  months: number
+  residual: number
+}
+export interface Receipt {
+  id: number
+  name: string
 }
 export interface Entry {
+  parts?: Part[]
+  asset?: Asset
+  receipts?: Receipt[]
+  mate?: number
+  lineId?: string
   debit: string
   credit: string
   id: number
@@ -38,12 +58,15 @@ export interface Batch {
   count: number
 }
 export interface Posting {
+  date: string
   id: number
   debit: string
   credit: string
   cents: number
 }
 export interface Book {
+  asOf: string
+  closed: string[]
   name: string
   revision: number
   accounts: Account[]
@@ -68,17 +91,23 @@ export interface Preview {
   rows: (Fingerprint & { category: Category; line: number; duplicate: boolean })[]
   errors: {
     line: number
-    error: 'columns' | 'date' | 'description' | 'amount' | 'conflict' | 'locked'
+    error: 'columns' | 'date' | 'description' | 'amount' | 'conflict' | 'locked' | 'beforeStart'
   }[]
 }
 export type ImportData = { csv: string; account: number; mapping?: Mapping | null }
 export type EditEntry = Omit<Entry, 'id' | 'batch' | 'debit' | 'credit'> & {
   id?: number
   keyword?: string
+  upload?: { name: string; base64: string }
+  discard?: number[]
 }
 export interface Actions {
   setup: { name: string }
-  account: Omit<Account, 'id'> & { id?: number }
+  account: Pick<Account, 'name' | 'type' | 'opening'> & { id?: number; configured?: string | null }
+  closeYear: { year: string }
+  reopenYear: { year: string }
+  bulk: { ids: number[]; category: Category }
+  pair: { first: number; second: number }
   removeAccount: { id: number }
   import: ImportData & { filename: string; overrides?: Record<number, Category> }
   undo: { id: number }

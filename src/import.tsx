@@ -59,8 +59,8 @@ export function Imports() {
                 onClick={() =>
                   confirm(
                     t(
-                      '撤销本次导入及关联交易的分类与备注？',
-                      'Undo import including transaction notes and categories?',
+                      '撤销整批导入？关联备注、拆分、资产计划及凭证也会删除。',
+                      'Undo this import and delete its notes, splits, asset schedules and receipts?',
                     ),
                   ) && save('undo', { id: b.id })
                 }
@@ -167,7 +167,8 @@ export function Importer({ item }: { item?: Account }) {
     description: t('交易描述', 'Description'),
     amount: t('金额', 'Amount'),
     columns: t('列数与表头不同', 'Column count mismatch'),
-    locked: t('已对账月份', 'Closed period'),
+    beforeStart: t('早于期初日期', 'Before opening date'),
+    locked: t('已对账或已关账', 'Closed period'),
     conflict: t('相同编号的内容不一致', 'Conflicting transaction ID'),
   }
   return (
