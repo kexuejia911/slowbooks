@@ -19,7 +19,7 @@ import type {
   Preview,
 } from '../shared/model.ts'
 import { isCategory as validCategory, validDate, statementBalance } from '../shared/ledger.ts'
-import { check, preview, classify } from './import.ts'
+import { check, preview, classify, savedMapping } from './import.ts'
 import { connect } from './schema.ts'
 type StoredAccount = Account & { schema: string | null; mapping: string | null; code: string }
 function label(value: unknown, max = 100) {
@@ -61,7 +61,28 @@ export function openBook(path: string, mode: Mode) {
       ),
       rules(),
       [locked(b.account), cutoff() + '-12'].sort().at(-1)!,
+      b.sourceAccount,
     )
+    // A multi-account export is posted one source at a time. Keep only hashes
+    // in the batch history. Undo releases that source and its destination.
+    if (data.sourceAccounts.length > 1) {
+      const prefix = data.source + ':'
+      const route = (source: string) => prefix + createHash('sha256').update(source).digest('hex')
+      const posted = all<{ source: string; account: number }>(
+        'SELECT source,account FROM batches WHERE source GLOB ?',
+        prefix + '*',
+      )
+      data.routed = data.sourceAccounts.flatMap((source) => {
+        const hit = posted.find((r) => r.source === route(source))
+        return hit ? [{ source, account: hit.account }] : []
+      })
+      if (data.sourceAccount) {
+        data.routeConflict = data.routed.some(
+          (r) => (r.source === data.sourceAccount) !== (r.account === b.account),
+        )
+        data.source = route(data.sourceAccount)
+      }
+    }
     if (one('SELECT id FROM batches WHERE account=? AND source=?', b.account, data.source))
       for (const r of data.rows) r.duplicate = true
     if (acc.configured)
@@ -216,7 +237,13 @@ export function openBook(path: string, mode: Mode) {
     },
     import(b) {
       const data = inspect(b)
-      check(!data.incomplete && !data.errors.length, 'badCsv')
+      check(
+        !data.routeConflict &&
+          !data.incomplete &&
+          !data.errors.length &&
+          (!data.sourceAccounts.length || data.sourceAccount),
+        'badCsv',
+      )
       const rows = data.rows.filter((r) => !r.duplicate)
       check(rows.length, 'duplicates')
       const batch = run(
@@ -229,7 +256,7 @@ export function openBook(path: string, mode: Mode) {
       ).lastInsertRowid
       const fund = find(b.account).code
       const insert = db.prepare(
-        'INSERT INTO journal(account,fund,date,description,amount,category,batch,fingerprint) VALUES(?,?,?,?,?,?,?,?)',
+        'INSERT INTO journal(account,fund,date,description,amount,category,batch,fingerprint,note) VALUES(?,?,?,?,?,?,?,?,?)',
       )
       for (const row of rows) {
         const category = b.overrides?.[row.line] ?? row.category
@@ -243,12 +270,13 @@ export function openBook(path: string, mode: Mode) {
           category,
           batch,
           row.fingerprint,
+          row.note,
         )
       }
       run(
         'UPDATE accounts SET schema=?,mapping=? WHERE id=?',
         data.schema,
-        JSON.stringify(data.mapping),
+        savedMapping(data),
         b.account,
       )
     },

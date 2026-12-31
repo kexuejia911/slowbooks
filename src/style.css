@@ -1532,3 +1532,26 @@ summary {
     width: 100%;
   }
 }
+.bank-profile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  background: #f0f8f5;
+  border-radius: 10px;
+  padding: 14px 16px;
+  color: #175c4c;
+  overflow-wrap: anywhere;
+}
+.bank-profile label {
+  max-width: 100%;
+  flex: 1 1 230px;
+}
+.bank-profile small {
+  display: block;
+  margin-top: 5px;
+}
+.skipped summary {
+  padding: 0;
+}

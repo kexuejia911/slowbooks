@@ -76,25 +76,51 @@ export interface Book {
   rules: Rule[]
   batches: Batch[]
 }
-export type Column = 'date' | 'description' | 'amount' | 'debit' | 'credit' | 'id' | 'category'
+export type Column =
+  'date' | 'description' | 'amount' | 'debit' | 'credit' | 'id' | 'category' | 'direction'
 export type Mapping = Record<Column, number> & {
-  mode: 'normal' | 'reverse' | 'split'
+  mode: 'normal' | 'reverse' | 'split' | 'direction'
   format: 'mdy' | 'dmy'
 }
 export type Fingerprint = Pick<Entry, 'date' | 'description' | 'amount'> & { fingerprint: string }
 export interface Preview {
+  institution?: string
+  headerless: boolean
+  sourceAccounts: string[]
+  routed?: { source: string; account: number }[]
+  routeConflict?: boolean
+  sourceAccount?: string
+  skipped: { line: number; reason: 'summary' | 'balance' | 'pending' | 'failed' | 'repeat' }[]
   headers: string[]
   schema: string
   mapping: Mapping
   source: string
   incomplete?: boolean
-  rows: (Fingerprint & { category: Category; line: number; duplicate: boolean })[]
+  rows: (Fingerprint & { note: string; category: Category; line: number; duplicate: boolean })[]
   errors: {
     line: number
-    error: 'columns' | 'date' | 'description' | 'amount' | 'conflict' | 'locked' | 'beforeStart'
+    error:
+      | 'columns'
+      | 'date'
+      | 'description'
+      | 'amount'
+      | 'conflict'
+      | 'locked'
+      | 'beforeStart'
+      | 'status'
+      | 'direction'
+      | 'currency'
+      | 'sourceAccount'
+      | 'totals'
+      | 'note'
   }[]
 }
-export type ImportData = { csv: string; account: number; mapping?: Mapping | null }
+export type ImportData = {
+  csv: string
+  sourceAccount?: string
+  account: number
+  mapping?: Mapping | null
+}
 export type EditEntry = Omit<Entry, 'id' | 'batch' | 'debit' | 'credit'> & {
   id?: number
   keyword?: string

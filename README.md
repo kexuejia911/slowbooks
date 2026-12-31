@@ -19,7 +19,7 @@
 
 两个发行包只带各自的登录实现。没有运行时切换参数、注册或访客入口。首次启动会把发行版写入 SQLite，之后用另一版本打开同一账本会拒绝启动。管理员仍须保护数据卷、主机和环境配置。持有主机写权限的人可以直接修改数据文件。
 
-下载对应的 `slowbooks-0.4.0-cloudflare.zip` 或 `slowbooks-0.4.0-local.zip`，解压并进入其中的文件夹。两个 ZIP 均含预构建网页、运行依赖和独立 Compose 配置。下文使用固定项目名 `slowbooks`，这样以后换发行包目录也会使用相同的数据卷。不同账本须用不同项目名。
+下载对应的 `slowbooks-0.5.0-cloudflare.zip` 或 `slowbooks-0.5.0-local.zip`，解压并进入其中的文件夹。两个 ZIP 均含预构建网页、运行依赖和独立 Compose 配置。下文使用固定项目名 `slowbooks`，这样以后换发行包目录也会使用相同的数据卷。不同账本须用不同项目名。
 
 如果从源码安装，使用 `git clone https://github.com/kexuejia911/slowbooks.git` 并进入 `slowbooks`。默认版可直接按下面的步骤操作。本地版在源码目录中将命令里的 `.env.example` 换成 `.env.local.example`，将所有 `docker compose -p slowbooks` 换成 `docker compose -p slowbooks -f compose.local.yaml`。
 
@@ -65,11 +65,37 @@ unset slowbooks_password
 ## 每月怎么用
 
 1. 空账本首次打开时展示只读示例。点击“导入 CSV”创建自己的公司与首个账户，示例流水不会写进真实账本。每个银行账户、每张信用卡各建一个账户。期初余额使用第一笔导入交易之前的余额，信用卡欠款填正数。期初日期留空时，有流水或对账后会自动采用两者中最早月份的月初，空账户暂用创建日。若从月中开始或有更早的期初余额，请明确填写日期。
-2. 每次选择一个账户和一份文件。CSV 第一行是表头，最多 5 MB、10,000 行。支持逗号、分号、制表符、UTF-8、GB18030、Windows-1252。移除银行导出文件前后的摘要行。可参考 `examples/bank.csv` 和 `examples/credit.csv`。
-3. 预览中检查日期、金额方向、分类及重复数。默认按美国月/日/年解析，年在前自动识别。消费须为负，还款进入信用卡为正。可选反向金额或借贷分列，在“调整列和编码”中手工选列。每个账户记住最近一次成功使用的表头和映射。系统依次尝试自定义规则、常见还款描述、文件中的中英文分类和商户匹配。错误记录会阻止整批入账。
+2. 选择目标账户并上传 CSV，最多 5 MB、10,000 笔。支持逗号、分号、制表符、UTF-8、带 BOM 的 UTF-16、GB18030 和 Windows-1252。常见银行格式会自动识别，详见[银行 CSV 格式](#银行-csv-格式)。通用示例见 `examples/bank.csv` 和 `examples/credit.csv`。
+3. 预览中检查日期、金额方向、分类及重复数。默认按美国月/日/年解析，年在前自动识别。消费须为负，还款进入信用卡为正。可选反向金额、借贷分列或按交易类型区分收支，在“调整列和编码”中手工选列。每个账户记住最近一次成功使用的表头和映射。系统依次尝试自定义规则、常见还款描述、文件中的中英文分类和商户匹配。错误记录会阻止整批入账。
 4. 点击待分类交易设置类别和备注，可保存描述关键词规则。已识别的分类也请复核。信用卡还款的银行和信用卡两侧都选“转账与信用卡还款”。退款选原支出类别以冲减费用。转账、业主资金、个人消费、资产与贷款本金、待分类均不计入经营损益。所有流水都参与余额计算。
 5. 在“月度对账”选择账户和自然月，输入月末账单余额。差额为零才能确认。确认锁定截至当月的金额、日期和期初余额，仍允许修正分类和备注。撤销时从最近一次开始。非月末结单的信用卡需另取自然月末余额。
 6. 在“财务报表”选择年份，查看“年末检查”，下载会计资料包。平时无需进入报表或操作借贷科目。
+
+### 银行 CSV 格式
+
+自动识别依据列名和文件结构，不依赖文件名。银行官方帮助通常说明如何导出，未承诺固定的列名和符号。下表结合官方说明和公开样例，链接到相应依据。不同地区、产品及导出选项可能不同。第一次导入请用一笔已知消费和一笔还款或退款核对方向。仅含日期、描述和金额的通用三列表无法辨别发卡行，需要在预览中确认方向。
+
+**Mercury（水星银行）** 建议在 Transactions 页面筛选月份后导出 CSV，见 [Mercury 官方导出说明](https://support.mercury.com/hc/en-us/articles/28768700685844-Bulk-export-statements-receipts-and-CSVs-from-Mercury-Business)。这里主要适配 Transactions 明细，月结单中的 QuickBooks 或 NetSuite 文件按实际列名识别。可用 [虚构 Mercury 示例](examples/mercury.csv) 测试。
+
+- 先为每个银行账户、每张独立信用卡建立账本账户。一个文件含多个 Source Account 时，只需上传一次。分别选择文件来源和账本目标，核对后逐个确认。每次确认都是独立批次，可分别撤销。如果目标不够，请先补齐账户后再上传。已入账的同一文件会显示对应关系。相同表头下，下次会预选该目标账户上次导入的来源。
+- 按 Date (UTC) 的日历日期入账，不转换到浏览器时区。保留 Amount 的正负号和 Note 备注。描述空缺时取 Bank Description。Original Currency 表示原币，美元账本使用结算金额，不自动换汇。仅识别独立的交易 ID，普通 Reference 可能重复。参见 [公开文件示例](https://app.beanhub.io/repos/beanhub/example/blob/master/import-data/mercury/2024.csv?date_range=Y2023Q1) 和 [字段说明](https://numvue.com/integrations/mercury)。
+- 已发送的 Sent 行可入账。Pending 等待处理项请在入账后重新导出。Failed、Cancelled 和 Blocked 等不会入账，预览中列出行号和原因。遇到 Reversed 或未知状态会提示人工确认，防止漏掉实际发生的冲正。参见 [Mercury 状态说明](https://docs.mercury.com/docs/send-money)。
+
+| 其他常见格式及样例来源 | 自动处理 |
+| --- | --- |
+| [Chase](https://numvue.com/integrations/chase) | 银行账户用 Posting Date，信用卡用 Post Date，保留金额正负。兼容尾部多余空列，保留信用卡 Memo。 |
+| [Bank of America](https://numvue.com/integrations/bank-of-america) | 识别摘要后的交易表头，忽略无金额的期初及期末行。有摘要时核对收支合计和首尾余额差，包含已重复的流水。信用卡用 Payee 和 Reference Number。 |
+| [Wells Fargo 官方下载](https://www.wellsfargo.com/help/online-banking/activity-faqs/) · [格式示例](https://numvue.com/integrations/wells-fargo) | 经典五列无表头格式以第三列星号识别，读取第一、二、五列。支持带状态列的版本。 |
+| [American Express 官方下载](https://www.americanexpress.com/us/customer-service/faq.download-export-transactions-software.html) · [格式示例](https://numvue.com/integrations/american-express) | 识别会员和账户列或扩展详情表头，反转消费和退款符号，兼容引号内的换行，用 Reference 查重。 |
+| [Discover](https://richdue.com/guides/export-transactions/discover) | 识别 Trans. Date 与 Post Date 等五列，按入账日记账，消费正数转负数。 |
+| [Capital One](https://numvue.com/integrations/capital-one) | 信用卡读取借贷两列，360 账户按 Transaction Type 判定单列金额的收支方向。 |
+| [Citi](https://numvue.com/integrations/citi) | 忽略待入账行。Debit 为支出，Credit 为流入，兼容带负号的信用列。 |
+| [U.S. Bank](https://numvue.com/integrations/us-bank) | 取 Name，保留金额符号。兼容小数末尾补零，拒绝不足一美分的非零尾数。 |
+| [PNC](https://numvue.com/integrations/pnc) · [TD Bank 美国版](https://numvue.com/integrations/td-bank) | 支持支取和存入分列，忽略余额、支票号和路由号码。PNC 等相似表头只能提示可能的格式。 |
+| [Charles Schwab 银行账户](https://numvue.com/integrations/schwab) | 识别支取和存入列，出现 as of 双日期时取首个日期。 |
+| [USAA](https://numvue.com/integrations/usaa) · [Truist](https://numvue.com/integrations/truist) | USAA 描述为空时使用原始描述。Truist 优先使用入账日期，忽略余额。 |
+
+通用 CSV 如有明确的 Status 列，系统也会区分已入账、待处理及失败记录。非 USD 账户币种、无法判断的状态或收支方向会阻止所选账户的整批入账。预览行号为文件中的实际起始行，包括摘要、空白行和引号内换行。若文件只含待处理记录或重复交易，不会生成空批次。
 
 ### 只在需要时处理的事项
 
@@ -203,11 +229,11 @@ docker compose -p restored start
 
 ## 换登录版本
 
-使用单独下载的离线工具 `slowbooks-migrate-0.4.0.mjs`，源码中为 `tools/migrate.ts`。两个运行包均不含此工具。只对自己信任的账本执行。先完成备份，然后停掉原服务并保持停机，避免遗漏迁移期间的交易。
+使用单独下载的离线工具 `slowbooks-migrate-0.5.0.mjs`，源码中为 `tools/migrate.ts`。两个运行包均不含此工具。只对自己信任的账本执行。先完成备份，然后停掉原服务并保持停机，避免遗漏迁移期间的交易。
 
 ```sh
 mkdir -m 700 "$HOME/slowbooks-migrated"
-node slowbooks-migrate-0.4.0.mjs "$backup/slowbooks.sqlite" "$HOME/slowbooks-migrated/slowbooks.sqlite" local --offline
+node slowbooks-migrate-0.5.0.mjs "$backup/slowbooks.sqlite" "$HOME/slowbooks-migrated/slowbooks.sqlite" local --offline
 ```
 
 将 `local` 换成 `cloudflare` 即可反向迁移。工具只读打开输入，拒绝覆盖目标，检查 SQLite 完整性、外键和各业务表逐行一致性。登录凭据、会话不随账本迁移。
@@ -225,4 +251,4 @@ npm run build
 npm start
 ```
 
-本地登录源码版配对使用 `npm run build:local` 和 `npm run start:local`。两个构建会覆盖同一个 dist。设置 BROWSER_PATH 为 Chromium 或 Edge 可执行文件路径后运行 `npm run test:browser`。浏览器测试使用独立内存数据库。运行 `npm run release` 生成两份 ZIP、独立迁移工具及 SHA256SUMS。发布前可在 release/v0.4.0 下运行 `shasum -a 256 -c SHA256SUMS`。
+本地登录源码版配对使用 `npm run build:local` 和 `npm run start:local`。两个构建会覆盖同一个 dist。设置 BROWSER_PATH 为 Chromium 或 Edge 可执行文件路径后运行 `npm run test:browser`。浏览器测试使用独立内存数据库。运行 `npm run release` 生成两份 ZIP、独立迁移工具及 SHA256SUMS。发布前可在 release/v0.5.0 下运行 `shasum -a 256 -c SHA256SUMS`。

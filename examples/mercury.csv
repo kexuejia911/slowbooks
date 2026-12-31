@@ -1,0 +1,7 @@
+Date (UTC),Description,Amount,Status,Source Account,Bank Description,Reference,Note,Last Four Digits,Name On Card,Category,GL Code,Timestamp,Original Currency
+02-02-2026,Stripe Payout,"1,000.00",Sent,Mercury Checking xx1111,STRIPE TEST,,Example payout,,,,,02-02-2026 11:00,USD
+02-04-2026,Mercury Credit,-50.00,Sent,Mercury Checking xx1111,IO AUTOPAY,,,,,,,02-04-2026 12:00,
+02-04-2026,Mercury Checking,50.00,Sent,Mercury Credit,IO AUTOPAY,,,,,,,02-04-2026 12:01,
+02-07-2026,,-25.00,Sent,Mercury Credit,Example Software,,,0000,Demo User,Software,,02-07-2026 05:00,USD
+02-08-2026,Shop,-1.50,Pending,Mercury Credit,EXAMPLE,,,0000,Demo User,,,02-08-2026 09:00,USD
+02-09-2026,Vendor,-200.00,Failed,Mercury Checking xx1111,EXAMPLE,,,,,,,02-09-2026 12:00,
