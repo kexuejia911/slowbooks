@@ -1,0 +1,93 @@
+import type { categories } from './ledger.ts'
+
+export type Mode = 'cloudflare' | 'local'
+export type Category = keyof typeof categories
+export interface Account {
+  id: number
+  name: string
+  type: 'credit' | 'bank'
+  opening: number
+}
+export interface Entry {
+  debit: string
+  credit: string
+  id: number
+  account: number
+  date: string
+  description: string
+  amount: number
+  category: Category
+  note: string
+  batch: number | null
+}
+export interface Check {
+  account: number
+  month: string
+  statement: number
+}
+export interface Rule {
+  id: number
+  keyword: string
+  category: Category
+}
+export interface Batch {
+  id: number
+  account: number
+  filename: string
+  created: string
+  count: number
+}
+export interface Posting {
+  id: number
+  debit: string
+  credit: string
+  cents: number
+}
+export interface Book {
+  name: string
+  revision: number
+  accounts: Account[]
+  entries: Entry[]
+  openings: Posting[]
+  checks: Check[]
+  rules: Rule[]
+  batches: Batch[]
+}
+export type Column = 'date' | 'description' | 'amount' | 'debit' | 'credit' | 'id' | 'category'
+export type Mapping = Record<Column, number> & {
+  mode: 'normal' | 'reverse' | 'split'
+  format: 'mdy' | 'dmy'
+}
+export type Fingerprint = Pick<Entry, 'date' | 'description' | 'amount'> & { fingerprint: string }
+export interface Preview {
+  headers: string[]
+  schema: string
+  mapping: Mapping
+  source: string
+  incomplete?: boolean
+  rows: (Fingerprint & { category: Category; line: number; duplicate: boolean })[]
+  errors: {
+    line: number
+    error: 'columns' | 'date' | 'description' | 'amount' | 'conflict' | 'locked'
+  }[]
+}
+export type ImportData = { csv: string; account: number; mapping?: Mapping | null }
+export type EditEntry = Omit<Entry, 'id' | 'batch' | 'debit' | 'credit'> & {
+  id?: number
+  keyword?: string
+}
+export interface Actions {
+  setup: { name: string }
+  account: Omit<Account, 'id'> & { id?: number }
+  removeAccount: { id: number }
+  import: ImportData & { filename: string; overrides?: Record<number, Category> }
+  undo: { id: number }
+  entry: EditEntry
+  removeEntry: { id: number }
+  rule: Omit<Rule, 'id'>
+  removeRule: { id: number }
+  reconcile: Check
+  reopen: Omit<Check, 'statement'>
+}
+export type Action = keyof Actions
+export type Requests = Actions & { preview: ImportData }

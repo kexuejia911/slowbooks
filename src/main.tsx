@@ -1,3 +1,6 @@
+import type { Book, Mode, Category } from '../shared/model.ts'
+import type { Page, Filters, DialogState, Workspace, SaveAction, Translate } from './core'
+import type { LucideIcon } from 'lucide-react'
 import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -19,12 +22,13 @@ import {
   X,
   ChevronsUpDown,
 } from 'lucide-react'
-import { Context, Logo, Select, api, errorText, currentYear } from './core'
+import { Context, Logo, Select, api, errorText, currentYear, errorCode } from './core'
 import { categories } from '../shared/ledger'
 import { Dashboard } from './dashboard'
 import { Ledger, Entry } from './transactions'
 import { Imports, Importer } from './import'
-import { Accounts, AccountForm, Reconcile, Rules, Reports, Setup } from './books'
+import { Accounts, AccountForm, Reconcile, Rules, Setup } from './books'
+import { Reports } from './statements'
 import { example } from './example'
 import './style.css'
 const Login = import.meta.env.MODE === 'localpass' ? React.lazy(() => import('./local')) : null
@@ -37,23 +41,34 @@ const screens = {
   reports: Reports,
   rules: Rules,
 }
-const modals = { entry: Entry, account: AccountForm, setup: Setup, import: Importer }
+function Dialog({ modal }: { modal: DialogState }) {
+  switch (modal.key) {
+    case 'entry':
+      return <Entry item={modal.item} />
+    case 'account':
+      return <AccountForm item={modal.item} />
+    case 'setup':
+      return <Setup item={modal.item} />
+    case 'import':
+      return <Importer item={modal.item} />
+  }
+}
 const preview = example(currentYear)
 
 function App() {
   const [en, setEn] = useState(localStorage.getItem('language') === 'en')
-  const [real, setReal] = useState(null),
-    [issue, setIssue] = useState(null)
-  const [nav, setNav] = useState({ page: 'dashboard', filters: {} }),
+  const [real, setReal] = useState<(Book & { mode: Mode }) | null>(null),
+    [issue, setIssue] = useState<string | null>(null)
+  const [nav, setNav] = useState<{ page: Page; filters: Filters }>({ page: 'dashboard', filters: {} }),
     [year, setYear] = useState(currentYear)
   const [menu, setMenu] = useState(false),
-    [modal, setModal] = useState(null),
-    [message, setMessage] = useState(null),
+    [modal, setModal] = useState<DialogState | null>(null),
+    [message, setMessage] = useState<{ text: string; error: boolean } | null>(null),
     [busy, setBusy] = useState(false)
-  const timer = useRef()
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const { page, filters } = nav
-  const t = (cn, english) => (en ? english : cn)
-  const cat = (key) => categories[key][en ? 1 : 0]
+  const t: Translate = (cn, english) => (en ? english : cn)
+  const cat = (key: Category) => categories[key][en ? 1 : 0]
   const toggle = () => {
     localStorage.setItem('language', en ? 'zh' : 'en')
     setEn(!en)
@@ -68,21 +83,21 @@ function App() {
         if (result.entries.length && !result.entries.some((r) => r.date.startsWith(currentYear)))
           setYear(result.entries[0].date.slice(0, 4))
       })
-      .catch((err) => setIssue(err.message))
+      .catch((err) => setIssue(errorCode(err)))
   }, [])
   const demo = !!real && !real.name && !real.accounts.length
-  const book = demo ? preview : real
-  function go(page, filters = {}) {
+  const book = demo ? preview : real!
+  function go(page: Page, filters: Filters = {}) {
     setMenu(false)
     setNav({ page, filters })
     window.scrollTo(0, 0)
   }
-  function notify(text, error = false) {
+  function notify(text: string, error = false) {
     clearTimeout(timer.current)
     setMessage({ text, error })
     timer.current = setTimeout(() => setMessage(null), error ? 6000 : 2800)
   }
-  const fail = (code) => {
+  const fail = (code: string) => {
     if (code === 'signin') return location.reload()
     notify(errorText(code, t), true)
   }
@@ -90,20 +105,21 @@ function App() {
     setModal(null)
     setMessage(null)
   }
-  const open = (key, item) => {
+  const open: Workspace['open'] = (key, item) => {
     setMenu(false)
     setMessage(null)
-    if (demo && !['setup', 'entry'].includes(key)) return setModal({ key: 'setup', item: { next: key } })
+    if (demo && (key === 'account' || key === 'import'))
+      return setModal({ key: 'setup', item: { next: key } })
     if (key === 'import' && !book.accounts.length)
       return setModal({ key: 'account', item: { next: 'import' } })
-    setModal({ key, item })
+    setModal({ key, item } as DialogState)
   }
-  const save = async (action, data, success, next) => {
+  const save: SaveAction = async (action, data, success, next) => {
     if (demo && action !== 'setup') {
       open('setup')
       return
     }
-    if (busy) return
+    if (busy || !real) return
     setBusy(true)
     try {
       const result = await api(action, { ...data, revision: real.revision })
@@ -116,17 +132,17 @@ function App() {
       if (!next) notify(success || t('已保存', 'Saved'))
       return result
     } catch (err) {
-      fail(err.message)
+      fail(errorCode(err))
     } finally {
       setBusy(false)
     }
   }
   if (!real)
     return (
-      <Context.Provider value={{ t, toggle }}>
+      <>
         {issue === 'signin' && Login ? (
           <React.Suspense>
-            <Login />
+            <Login t={t} toggle={toggle} />
           </React.Suspense>
         ) : (
           <div className="signin">
@@ -134,7 +150,7 @@ function App() {
             {issue && <p>{errorText(issue, t)}</p>}
           </div>
         )}
-      </Context.Provider>
+      </>
     )
   const years = Array.from(
     new Set([
@@ -146,7 +162,7 @@ function App() {
   )
     .sort()
     .reverse()
-  const items = [
+  const items: [Page, LucideIcon, string][] = [
     ['dashboard', LayoutDashboard, t('财务概览', 'Overview')],
     ['transactions', ArrowLeftRight, t('交易明细', 'Transactions')],
     ['imports', FileUp, t('导入记录', 'Imports')],
@@ -155,8 +171,7 @@ function App() {
     ['reports', ChartColumn, t('财务报表', 'Reports')],
     ['rules', ListFilter, t('分类规则', 'Rules')],
   ]
-  const Screen = screens[page],
-    Dialog = modals[modal?.key]
+  const Screen = screens[page]
   const toast = message ? (
     <div role="status" className={'toast ' + (message.error ? 'problem' : '')}>
       {message.text}
@@ -168,7 +183,6 @@ function App() {
         en,
         t,
         cat,
-        toggle,
         year,
         setYear,
         years,
@@ -182,7 +196,6 @@ function App() {
         save,
         busy,
         fail,
-        message,
         toast,
       }}
     >
@@ -261,7 +274,7 @@ function App() {
             <button className="icon mobile" aria-label={t('菜单', 'Menu')} onClick={() => setMenu(true)}>
               <Menu size={21} />
             </button>
-            <h1>{items.find((i) => i[0] === page)[2]}</h1>
+            <h1>{items.find((i) => i[0] === page)![2]}</h1>
             <div className="actions">
               {['dashboard', 'reports'].includes(page) && (
                 <Select
@@ -295,9 +308,9 @@ function App() {
           )}
           <Screen key={page + JSON.stringify(filters)} />
         </main>
-        {Dialog ? <Dialog item={modal.item} /> : toast}
+        {modal ? <Dialog modal={modal} /> : toast}
       </div>
     </Context.Provider>
   )
 }
-createRoot(document.querySelector('#root')).render(<App />)
+createRoot(document.querySelector('#root')!).render(<App />)

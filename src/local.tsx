@@ -1,8 +1,7 @@
-import React, { useState } from 'react'
-import { useApp, Logo, api, errorText } from './core'
+import { useState } from 'react'
+import { type Translate, errorCode, Logo, api, errorText } from './core'
 import { Languages } from 'lucide-react'
-export default function Login() {
-  const { t, toggle } = useApp()
+export default function Login({ t, toggle }: { t: Translate; toggle: () => void }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   return (
@@ -20,10 +19,10 @@ export default function Login() {
             e.preventDefault()
             setBusy(true)
             try {
-              await api('login', Object.fromEntries(new FormData(e.target)))
+              await api('login', Object.fromEntries(new FormData(e.currentTarget)))
               location.reload()
             } catch (err) {
-              setError(errorText(err.message, t))
+              setError(errorText(errorCode(err), t))
               setBusy(false)
             }
           }}

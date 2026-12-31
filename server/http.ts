@@ -1,7 +1,22 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { openBook } from './book.ts'
+import type { Mode, Requests } from '../shared/model.ts'
+export interface Identity {
+  mode: Mode
+  authorize(ctx: {
+    api: boolean
+    path: string
+    post: boolean
+    req: IncomingMessage
+    res: ServerResponse
+    body: typeof body
+    json: (status: number, value: unknown) => void
+  }): Promise<boolean | void>
+}
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
-import { check } from './import.js'
-async function body(req, max) {
+import { check } from './import.ts'
+async function body(req: IncomingMessage, max: number): Promise<Record<string, unknown>> {
   check(
     req.headers['content-type']?.split(';')[0] === 'application/json' &&
       req.headers['x-slowbooks'] === '1',
@@ -16,19 +31,21 @@ async function body(req, max) {
     chunks.push(chunk)
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString())
+    const data: unknown = JSON.parse(Buffer.concat(chunks).toString())
+    check(data && typeof data === 'object' && !Array.isArray(data))
+    return data as Record<string, unknown>
   } catch {
     check(false)
   }
 }
-const types = {
+const types: Record<string, string> = {
   js: 'text/javascript',
   css: 'text/css',
   woff2: 'font/woff2',
   html: 'text/html',
   svg: 'image/svg+xml',
 }
-export function app(book, auth) {
+export function app(book: ReturnType<typeof openBook>, auth: Identity) {
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -37,27 +54,35 @@ export function app(book, auth) {
       'Content-Security-Policy',
       "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
     )
-    const json = (status, value) => {
+    const json = (status: number, value: unknown) => {
       res.writeHead(status, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(value))
     }
     try {
-      const path = req.url.split('?')[0]
+      const path = (req.url || '').split('?')[0]
       const post = req.method === 'POST'
       const api = path.startsWith('/api/')
       if (!(await auth.authorize({ api, path, post, req, res, body, json }))) return
       if (!api) {
-        if (req.method !== 'GET' || !/^\/(?:assets\/[\w.-]+|logo.svg)?$/.test(path)) return json(404, {})
+        if (req.method !== 'GET' || !/^\/(?:assets\/[\w.-]+|logo\.svg)?$/.test(path))
+          return json(404, {})
         const file = path === '/' ? '/index.html' : path
         const data = await readFile(new URL('../dist' + file, import.meta.url))
-        res.writeHead(200, { 'Content-Type': types[file.split('.').pop()] })
+        res.writeHead(200, { 'Content-Type': types[file.split('.').pop()!] })
         return res.end(data)
       }
       if (path === '/api/state' && req.method === 'GET')
         return json(200, { ...book.state(), mode: auth.mode })
       if (!post) return json(404, {})
-      return json(200, book.execute(path.slice(5), await body(req, 16000000)))
-    } catch (err) {
+      return json(
+        200,
+        book.execute(
+          path.slice(5) as keyof Requests,
+          (await body(req, 16000000)) as unknown as Requests[keyof Requests] & { revision: number },
+        ),
+      )
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException & { status?: number }
       if (err.status === 400) return json(400, { error: err.code })
       if (err.code === 'ENOENT') return json(404, {})
       console.error('Request failed', err.code || err.name)

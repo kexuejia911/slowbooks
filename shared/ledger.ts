@@ -1,3 +1,4 @@
+import type { Account, Entry, Category } from './model.ts'
 // [中文, English, profit-and-loss group]. Amounts are always signed integer cents.
 export const categories = {
   pending: ['待分类', 'Uncategorized', 'pending'],
@@ -20,16 +21,20 @@ export const categories = {
   transfer: ['转账与信用卡还款', 'Transfer / card payment', 'excluded'],
   owner: ['业主投入与提款', 'Owner contribution / draw', 'excluded'],
   personal: ['个人消费', 'Personal', 'excluded'],
-  asset: ['资产与贷款本金', 'Assets / loan principal', 'excluded'],
-}
-export const validDate = (s) =>
+  equipment: ['设备及其他资产', 'Equipment & other assets', 'excluded'],
+  loan: ['借款与偿还本金', 'Loan principal', 'excluded'],
+} as const
+export const categoryKeys = Object.keys(categories) as Category[]
+export const isCategory = (value: unknown): value is Category =>
+  typeof value === 'string' && Object.hasOwn(categories, value)
+export const validDate = (s: unknown): s is string =>
   typeof s === 'string' &&
   /^\d{4}-\d\d-\d\d$/.test(s) &&
   Number.isFinite(Date.parse(s)) &&
   new Date(s).toISOString().startsWith(s) &&
   s >= '1900' &&
   s < '2200'
-export function cents(input) {
+export function cents(input: unknown) {
   let value = String(input ?? '')
     .trim()
     .replace(/−/g, '-')
@@ -39,23 +44,50 @@ export function cents(input) {
   const n = Number(match[2].replaceAll(',', '')) * 100 + Number((match[3] || '').padEnd(2, '0'))
   return n <= 999999999999 ? n * (match[1] === '-' ? -1 : 1) : null
 }
-export function totals(rows) {
+export type Kind = 'asset' | 'liability' | 'equity' | 'income' | 'expense'
+export const kindOf = (code: string): Kind => {
+  switch (code[0]) {
+    case '1':
+      return 'asset'
+    case '2':
+      return 'liability'
+    case '3':
+      return 'equity'
+    case '4':
+      return 'income'
+    case '5':
+    case '6':
+      return 'expense'
+    default:
+      throw Error('Invalid ledger code')
+  }
+}
+export function totals(rows: Entry[]) {
   let income = 0,
     expense = 0,
     pending = 0,
     excluded = 0
-  const groups = {}
-  for (const { category, amount } of rows) {
+  const groups: Partial<Record<Category, number>> = {}
+  for (const { category, amount, debit, credit } of rows) {
     const group = categories[category][2]
     groups[category] = (groups[category] || 0) + amount
-    if (group === 'income') income += amount
-    if (group === 'expense') expense -= amount
+    const value = Math.abs(amount)
+    const dr = kindOf(debit),
+      cr = kindOf(credit)
+    if (dr === 'income') income -= value
+    if (cr === 'income') income += value
+    if (dr === 'expense') expense += value
+    if (cr === 'expense') expense -= value
     if (group === 'pending') pending++
     if (group === 'excluded') excluded += amount
   }
   return { income, expense, profit: income - expense, pending, excluded, groups }
 }
-export function balance(account, rows, month) {
+export function balance(
+  account: Account,
+  rows: Pick<Entry, 'account' | 'date' | 'amount'>[],
+  month: string,
+) {
   const factor = account.type === 'credit' ? -1 : 1
   let opening = account.opening,
     change = 0

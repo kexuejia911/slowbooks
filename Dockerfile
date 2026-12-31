@@ -2,7 +2,7 @@ FROM node:24-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
-COPY index.html ./
+COPY index.html tsconfig.json ./
 COPY public ./public
 COPY src ./src
 COPY shared ./shared
@@ -26,10 +26,10 @@ FROM base AS local
 COPY --from=web-local /app/node_modules/csv-parse ./node_modules/csv-parse
 COPY --from=web-local /app/dist ./dist
 COPY editions/local ./editions/local
-CMD ["node","editions/local/start.js"]
+CMD ["node","editions/local/start.ts"]
 
 FROM base AS cloudflare
 COPY --from=web-cloudflare /app/node_modules ./node_modules
 COPY --from=web-cloudflare /app/dist ./dist
 COPY editions/cloudflare ./editions/cloudflare
-CMD ["node","editions/cloudflare/start.js"]
+CMD ["node","editions/cloudflare/start.ts"]

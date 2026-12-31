@@ -1,4 +1,4 @@
-import { passwordHash } from './auth.js'
+import { passwordHash } from './auth.ts'
 let password = ''
 process.stdin.setEncoding('utf8')
 for await (const chunk of process.stdin) password += chunk

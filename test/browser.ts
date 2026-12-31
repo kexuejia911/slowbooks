@@ -1,13 +1,14 @@
-// npm run build:local && BROWSER_PATH=/path/to/chromium node test/browser.js
+import type { AddressInfo } from 'node:net'
+// npm run build:local && BROWSER_PATH=/path/to/chromium node test/browser.ts
 import { chromium } from 'playwright-core'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { strict as assert } from 'node:assert'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { auth, passwordHash } from '../editions/local/auth.js'
-import { openBook } from '../server/book.js'
-import { app } from '../server/http.js'
+import { auth, passwordHash } from '../editions/local/auth.ts'
+import { openBook } from '../server/book.ts'
+import { app } from '../server/http.ts'
 const password = randomUUID()
 const book = openBook(':memory:', 'local')
 const server = app(
@@ -24,14 +25,14 @@ let browser
 try {
   browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true })
   const page = await browser.newPage({ viewport: { width: 1440, height: 1030 } })
-  const errors = []
+  const errors: string[] = []
   page.on('pageerror', (e) => {
     errors.push(e.message)
     console.error(e)
   })
   page.setDefaultTimeout(5500)
-  const btn = (name) => page.getByRole('button', { name, exact: true }).first().click()
-  const shot = async (n) => {
+  const btn = (name: string) => page.getByRole('button', { name, exact: true }).first().click()
+  const shot = async (n: string) => {
     await page.evaluate(() => document.fonts.ready)
     await page.screenshot({
       path: join(tmpdir(), 'sb-' + n + '.png'),
@@ -39,7 +40,7 @@ try {
       animations: 'disabled',
     })
   }
-  await page.goto('http://127.0.0.1:' + server.address().port)
+  await page.goto('http://127.0.0.1:' + (server.address() as AddressInfo).port)
   await page.locator('[name=username]').fill('demo')
   await page.locator('[name=password]').fill(password)
   await btn('登录')
@@ -97,6 +98,27 @@ try {
   await page.getByText('$2,908.01', { exact: true }).waitFor()
   assert.equal(book.state().entries.length, 8)
   assert.equal(book.state().checks.length, 2)
+  await btn('Reports')
+  await btn('Balance sheet')
+  await page.getByText('Assets = liabilities + equity').waitFor()
+  await shot('sheet')
+  await btn('Trial balance')
+  await page.getByText('Balanced', { exact: true }).waitFor()
+  await shot('trial')
+  await btn('Software')
+  await page.getByText('Adobe Creative Cloud', { exact: true }).waitFor()
+  await btn('Journal')
+  assert.equal(await page.locator('.gl-table tbody tr').count(), 9)
+  await btn('Chart of accounts')
+  await page.getByText('Retained earnings').waitFor()
+  await page.locator('.lang').click()
+  await btn('资产负债表')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await shot('sheet-mobile')
+  for (const tab of ['资产负债表', '试算平衡', '日记账', '总账', '会计科目', '损益表']) {
+    await btn(tab)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, tab)
+  }
   assert.deepEqual(errors, [])
   console.log('Browser checks passed. Screenshots in', tmpdir())
 } catch (err) {

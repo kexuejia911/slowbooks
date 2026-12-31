@@ -1,18 +1,21 @@
+import type { Identity } from '../server/http.ts'
+import type { TestContext } from 'node:test'
+import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPair, SignJWT } from 'jose'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { auth as cloudflare } from '../editions/cloudflare/auth.js'
-import { auth as local, passwordHash } from '../editions/local/auth.js'
-import { app } from '../server/http.js'
-import { openBook } from '../server/book.js'
+import { auth as cloudflare } from '../editions/cloudflare/auth.ts'
+import { auth as local, passwordHash } from '../editions/local/auth.ts'
+import { app } from '../server/http.ts'
+import { openBook } from '../server/book.ts'
 const cf = {
   CF_TEAM_DOMAIN: 'https://example.cloudflareaccess.com',
   CF_AUD: 'sample',
   CF_EMAIL: 'owner@example.com',
 }
-async function start(t, identity) {
+async function start(t: TestContext, identity: Identity) {
   const book = openBook(':memory:', identity.mode)
   const server = app(book, identity).listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -21,8 +24,8 @@ async function start(t, identity) {
     server.close()
     book.db.close()
   })
-  return (path, headers = {}, data) =>
-    fetch('http://127.0.0.1:' + server.address().port + '/api/' + path, {
+  return (path: string, headers: Record<string, string> = {}, data?: unknown) =>
+    fetch('http://127.0.0.1:' + (server.address() as AddressInfo).port + '/api/' + path, {
       method: data ? 'POST' : 'GET',
       headers: { 'content-type': 'application/json', 'x-slowbooks': '1', ...headers },
       body: JSON.stringify(data),
@@ -70,6 +73,7 @@ test('local sign-in, cookie lifetime, cross-site request protection and logout',
   assert.equal((await call('login', {}, { username, password: 'wrong' })).status, 401)
   const r = await call('login', {}, { username, password })
   const cookie = r.headers.get('set-cookie')
+  assert.ok(cookie)
   assert.match(cookie, /HttpOnly.*SameSite=Lax.*Secure/)
   assert.equal((await call('state', { cookie })).status, 200)
   assert.equal(

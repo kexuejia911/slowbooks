@@ -1362,3 +1362,75 @@ footer .danger {
 .sample-link span {
   margin-left: auto;
 }
+.report-actions,
+.report-tabs,
+.verified {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.report-actions {
+  justify-content: space-between;
+  gap: 14px;
+}
+.report-tabs {
+  gap: 3px;
+  padding: 4px;
+  background: #e9efee;
+  border-radius: 10px;
+}
+.report-tabs button {
+  min-height: 32px;
+  padding-inline: 12px;
+  border: none;
+  background: none;
+  color: #526463;
+}
+.report-tabs button[aria-pressed='true'] {
+  background: white;
+  color: var(--accent);
+  font-weight: 650;
+  box-shadow: 0 1px 4px #15372d10;
+}
+.report-tabs button:hover {
+  color: var(--accent);
+}
+.verified {
+  color: var(--accent);
+  font-size: 13px;
+}
+.gl-table td {
+  padding-block: 13px;
+}
+.gl-table tfoot td {
+  background: #edf8f4;
+  font-weight: 650;
+  color: #1b4a40;
+}
+.gl-code {
+  font-size: 12px;
+  color: #617777;
+  font-variant-numeric: tabular-nums;
+}
+.gl-table .num {
+  font-variant-numeric: tabular-nums;
+  color: #263f3c;
+}
+@media (max-width: 650px) {
+  .report-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .report-tabs button {
+    font-size: 12px;
+    padding-inline: 3px;
+  }
+  .report-actions > .primary {
+    width: 100%;
+  }
+  .section-title .select {
+    max-width: 100%;
+  }
+}

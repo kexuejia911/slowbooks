@@ -1,10 +1,11 @@
+import type { Category, Account } from '../shared/model.ts'
+import type { DialogItems } from './core'
 import React, { useState } from 'react'
 import {
   Plus,
   Pencil,
   Trash2,
   CheckCircle2,
-  Download,
   Undo2,
   ChevronRight,
   FileCheck,
@@ -24,25 +25,25 @@ import {
   today,
 } from './core'
 import { categories, balance, totals, cents } from '../shared/ledger'
-import { download } from './reports'
 import { Transactions } from './transactions'
 
-export function AccountForm({ item }) {
-  const { t, save, book, open, fail } = useApp()
+export function AccountForm({ item }: { item?: DialogItems['account'] }) {
+  const { t, save, book, fail } = useApp()
   const [type, setType] = useState(item?.type || 'bank')
   const [name, setName] = useState(item?.name || '')
   const [opening, setOpening] = useState(
     item?.id ? decimal(item.opening * (type === 'credit' ? -1 : 1)) : '0.00',
   )
   const locked = book.checks.some((c) => c.account === item?.id)
-  async function submit(e) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault()
-    if (cents(opening) === null) return fail('invalid')
+    const value = cents(opening)
+    if (value === null) return fail('invalid')
     await save(
       'account',
-      { type, name, id: item?.id, opening: cents(opening) },
+      { type, name, id: item?.id, opening: value },
       null,
-      item?.next ? (result) => ({ key: item.next, item: result.accounts.at(-1) }) : null,
+      item?.next ? (result) => ({ key: 'import', item: result.accounts.at(-1) }) : null,
     )
   }
   return (
@@ -61,7 +62,11 @@ export function AccountForm({ item }) {
         </label>
         <label>
           {t('账户类型', 'Type')}
-          <Select value={type} disabled={!!item?.id} onChange={(e) => setType(e.target.value)}>
+          <Select
+            value={type}
+            disabled={!!item?.id}
+            onChange={(e) => setType(e.target.value as Account['type'])}
+          >
             <option value="bank">{t('银行账户', 'Bank account')}</option>
             <option value="credit">{t('信用卡', 'Credit card')}</option>
           </Select>
@@ -146,7 +151,7 @@ export function Accounts() {
 export function Rules() {
   const { t, cat, book, save } = useApp()
   const [keyword, setKeyword] = useState(''),
-    [category, setCategory] = useState('software')
+    [category, setCategory] = useState<Category>('software')
   return (
     <>
       <section className="padded">
@@ -179,7 +184,7 @@ export function Rules() {
             <CategorySelect
               value={category}
               excludePending
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => setCategory(e.target.value as Category)}
             />
           </label>
           <Save>{t('保存规则', 'Save rule')}</Save>
@@ -265,14 +270,16 @@ export function Reconcile() {
           </label>
         </div>
         <div className="numbers">
-          {[
-            [t('期初', 'Opening'), b.opening],
-            [t('本月变动', 'Monthly change'), b.change],
+          {(
             [
-              a.type === 'credit' ? t('月末欠款', 'Closing debt') : t('月末余额', 'Closing balance'),
-              b.closing,
-            ],
-          ].map(([k, v]) => (
+              [t('期初', 'Opening'), b.opening],
+              [t('本月变动', 'Monthly change'), b.change],
+              [
+                a.type === 'credit' ? t('月末欠款', 'Closing debt') : t('月末余额', 'Closing balance'),
+                b.closing,
+              ],
+            ] as const
+          ).map(([k, v]) => (
             <div key={k}>
               {k}
               <strong>{money(v)}</strong>
@@ -319,7 +326,9 @@ export function Reconcile() {
               <button
                 className="primary"
                 disabled={!same || busy}
-                onClick={() => save('reconcile', { account: id, month, statement })}
+                onClick={() =>
+                  statement !== null && save('reconcile', { account: id, month, statement })
+                }
               >
                 <FileCheck size={16} />
                 {t('确认对账', 'Reconcile')}
@@ -356,8 +365,8 @@ export function Reconcile() {
     </>
   )
 }
-export function Reports() {
-  const { book, year, t, cat, go, demo } = useApp()
+export function ProfitLoss() {
+  const { book, year, t, cat, go } = useApp()
   const rows = book.entries.filter((r) => r.date.startsWith(year)),
     sum = totals(rows)
   return (
@@ -367,15 +376,11 @@ export function Reports() {
           <h2>
             {year} · {t('年度损益表', 'Profit & loss')}
           </h2>
-          <button className="primary" onClick={() => download(book, year, demo)}>
-            <Download size={16} />
-            {t('导出会计资料包', 'Export accountant ZIP')}
-          </button>
         </div>
         <p>
           {t(
-            '压缩包内含英文 CSV 文件，分别列出交易明细、逐月损益、账户余额与对账状态。金额均为美元。',
-            'Includes English CSV files for transactions, monthly P&L and monthly balances with reconciliation status. All in USD.',
+            '导出包内含 7 份英文 CSV，覆盖流水、逐月损益、余额与对账记录，以及全部复式报表。金额均为美元。',
+            'The ZIP includes seven CSV files covering transactions, monthly P&L, reconciliation and the full set of ledger reports in USD.',
           )}
         </p>
         {sum.pending > 0 && (
@@ -388,11 +393,13 @@ export function Reports() {
           </button>
         )}
         <div className="numbers">
-          {[
-            [t('总收入', 'Income'), sum.income],
-            [t('总支出', 'Expenses'), sum.expense],
-            [t('净利润', 'Net profit'), sum.profit],
-          ].map(([k, v]) => (
+          {(
+            [
+              [t('总收入', 'Income'), sum.income],
+              [t('总支出', 'Expenses'), sum.expense],
+              [t('净利润', 'Net profit'), sum.profit],
+            ] as const
+          ).map(([k, v]) => (
             <div key={k}>
               {k}
               <strong>{money(v)}</strong>
@@ -401,7 +408,7 @@ export function Reports() {
         </div>
       </section>
       {['income', 'expense', 'excluded', 'pending'].map((g, i) => {
-        const keys = Object.keys(sum.groups).filter((k) => categories[k][2] === g)
+        const keys = (Object.keys(sum.groups) as Category[]).filter((k) => categories[k][2] === g)
         return (
           keys.length > 0 && (
             <section key={g}>
@@ -420,7 +427,7 @@ export function Reports() {
               {keys.map((k) => (
                 <div className="list-item" key={k}>
                   <div className="grow">{cat(k)}</div>
-                  <b>{money(sum.groups[k] * (g === 'expense' ? -1 : 1))}</b>
+                  <b>{money(sum.groups[k]! * (g === 'expense' ? -1 : 1))}</b>
                   <button
                     className="icon"
                     aria-label={cat(k)}
@@ -437,8 +444,8 @@ export function Reports() {
     </>
   )
 }
-export function Setup({ item }) {
-  const { book, demo, t, save, open, mode } = useApp()
+export function Setup({ item }: { item?: DialogItems['setup'] }) {
+  const { book, demo, t, save, mode } = useApp()
   const [name, setName] = useState(demo ? '' : book.name)
   return (
     <Modal title={demo ? t('创建我的账本', 'Create my book') : t('账本设置', 'Book settings')}>

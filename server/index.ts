@@ -1,9 +1,10 @@
+import type { Identity } from './http.ts'
 import { mkdirSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { app } from './http.js'
-import { openBook } from './book.js'
-export function start(auth) {
+import { app } from './http.ts'
+import { openBook } from './book.ts'
+export function start(auth: (env: NodeJS.ProcessEnv) => Identity) {
   if (existsSync('.env')) process.loadEnvFile()
   process.umask(0o077)
   const identity = auth(process.env)

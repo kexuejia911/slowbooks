@@ -1,14 +1,18 @@
+import type { Entry, Category, Book } from '../shared/model.ts'
+import { sides } from '../shared/accounting.ts'
 // An illustrative, read-only book. It is never persisted or sent to the API.
-export function example(year) {
-  const entries = []
+export function example(year: string): Book {
+  const entries: Entry[] = []
   const income = [6450, 8430, 7280, 10820, 9690, 12450, 10280, 13700, 11600, 15160, 13680, 17250]
   const costs = [3150, 3860, 2600, 4390, 3740, 5600, 3980, 6310, 4750, 6850, 5280, 7280]
-  for (const y of [year - 1, +year])
+  for (const y of [+year - 1, +year])
     for (let i = 0; i < 12; i++) {
       const month = y + '-' + String(i + 1).padStart(2, '0')
-      const add = (day, description, value, category, account = 2) =>
+      const add = (day: number, description: string, value: number, category: Category, account = 2) =>
         entries.unshift({
-          id: entries.length + 1,
+          id: entries.length + 2,
+          batch: null,
+          ...sides(account === 1 ? '1000-1' : '2000-2', category, value),
           description,
           date: month + '-' + day,
           category,
@@ -16,9 +20,9 @@ export function example(year) {
           account,
           note: '',
         })
-      const gross = income[i] * (y == year ? 1 : 0.82),
-        cost = costs[i] * (y == year ? 1 : 0.91)
-      add(+'10', 'Bright Studio', gross - 3280, 'sales', 1)
+      const gross = income[i] * (y === +year ? 1 : 0.82),
+        cost = costs[i] * (y === +year ? 1 : 0.91)
+      add(10, 'Bright Studio', gross - 3280, 'sales', 1)
       add(12, 'Meta Ads', -cost * 0.24, 'ads')
       add(15, 'WeWork', -cost * 0.16, 'rent', 1)
       add(16, 'Staples', -cost * 0.09, 'supplies')
@@ -34,6 +38,8 @@ export function example(year) {
     }
   return {
     name: 'Northstar LLC',
+    revision: 0,
+    openings: [{ id: 1, cents: 480000, debit: '1000-1', credit: '3000' }],
     entries,
     checks: [],
     rules: [],

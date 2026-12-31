@@ -1,6 +1,6 @@
 {
   "name": "slowbooks",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -8,13 +8,14 @@
     "node": ">=24.14"
   },
   "scripts": {
-    "start": "node editions/cloudflare/start.js",
+    "start": "node editions/cloudflare/start.ts",
     "build": "vite build --mode cloudflare",
-    "test": "node --test test/*.test.js",
-    "start:local": "node editions/local/start.js",
+    "test": "npm run typecheck && node --test test/*.test.ts",
+    "start:local": "node editions/local/start.ts",
     "build:local": "vite build --mode localpass",
-    "release": "node tools/release.js",
-    "test:browser": "npm run build:local && node test/browser.js"
+    "release": "npm run typecheck && node tools/release.ts",
+    "test:browser": "npm run build:local && node test/browser.ts",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "csv-parse": "^7.0.3",
@@ -22,12 +23,16 @@
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.2",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "fflate": "^0.8.4",
     "lucide-react": "^1.97.0",
     "playwright-core": "^1.66.1",
     "prettier": "^3.10.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "typescript": "5.9",
     "vite": "^8.4.6"
   }
 }

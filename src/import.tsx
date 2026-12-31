@@ -1,3 +1,5 @@
+import type { Account, Preview, Mapping, Category } from '../shared/model.ts'
+import { errorCode } from './core'
 import React, { useState, useRef } from 'react'
 import { FileUp, FileSpreadsheet, Plus, Undo2, Upload } from 'lucide-react'
 import {
@@ -48,7 +50,7 @@ export function Imports() {
               <div className="grow">
                 {b.filename}
                 <small>
-                  {book.accounts.find((a) => a.id === b.account).name} ·{' '}
+                  {book.accounts.find((a) => a.id === b.account)!.name} ·{' '}
                   {new Date(b.created).toLocaleString()} · {b.count} {t('笔', 'rows')}
                 </small>
               </div>
@@ -73,23 +75,28 @@ export function Imports() {
     </>
   )
 }
-export function Importer({ item }) {
+export function Importer({ item }: { item?: Account }) {
   const { t, book, save, open, go, setYear, busy } = useApp()
-  const [account, setAccount] = useState(item?.id || book.accounts.at(-1)?.id)
-  const [file, setFile] = useState(null),
-    [result, setResult] = useState(null),
+  const [account, setAccount] = useState(item?.id || book.accounts.at(-1)!.id)
+  const [file, setFile] = useState<File | null>(null),
+    [result, setResult] = useState<(Preview & { csv: string }) | null>(null),
     [page, setPage] = useState(0),
-    [overrides, setOverrides] = useState({}),
+    [overrides, setOverrides] = useState<Record<number, Category>>({}),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(false),
     [encoding, setEncoding] = useState('utf-8')
-  const ref = useRef(null),
+  const ref = useRef<HTMLInputElement>(null),
     request = useRef(0)
   const [advanced, setAdvanced] = useState(false)
-  async function inspect(f, acc, mapping, enc = encoding) {
+  async function inspect(
+    f: File | null | undefined,
+    acc: number,
+    mapping?: Mapping | null,
+    enc = encoding,
+  ) {
     const token = ++request.current
     setError('')
-    setFile(f)
+    setFile(f ?? null)
     setResult(null)
     setPage(0)
     setOverrides({})
@@ -102,7 +109,7 @@ export function Importer({ item }) {
       const data = await api('preview', { csv, account: acc, mapping, revision: book.revision })
       if (request.current === token) setResult({ ...data, csv })
     } catch (err) {
-      if (request.current === token) setError(errorText(err.message, t))
+      if (request.current === token) setError(errorText(errorCode(err), t))
     } finally {
       if (request.current === token) setLoading(false)
     }
@@ -110,13 +117,13 @@ export function Importer({ item }) {
   const m = result?.mapping,
     rows = result?.rows || [],
     fresh = rows.filter((r) => !r.duplicate)
-  const config = (key, label, options) => (
+  const config = (key: keyof Mapping, label: string, options?: Record<string, string>) => (
     <label>
       {label}
       <Select
-        value={m[key]}
+        value={m![key]}
         onChange={(e) =>
-          inspect(file, account, { ...m, [key]: options ? e.target.value : Number(e.target.value) })
+          inspect(file, account, { ...m!, [key]: options ? e.target.value : Number(e.target.value) })
         }
       >
         {options ? (
@@ -128,7 +135,7 @@ export function Importer({ item }) {
         ) : (
           <>
             <option value={-1}>—</option>
-            {result.headers.map((h, i) => (
+            {result!.headers.map((h, i) => (
               <option key={i} value={i}>
                 {i + 1}. {h}
               </option>
@@ -138,8 +145,9 @@ export function Importer({ item }) {
       </Select>
     </label>
   )
-  const submit = async (e) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!result || !file || !fresh.length) return
     const ok = await save(
       'import',
       { account, csv: result.csv, filename: file.name, mapping: m, overrides },
@@ -150,7 +158,7 @@ export function Importer({ item }) {
         .map((r) => r.date.slice(0, 4))
         .sort()
         .at(-1)
-      setYear(year)
+      if (year) setYear(year)
       go('transactions', { account })
     }
   }
@@ -187,7 +195,7 @@ export function Importer({ item }) {
           type="file"
           accept=".csv,.txt,text/csv"
           ref={ref}
-          onChange={(e) => inspect(e.target.files[0], account)}
+          onChange={(e) => inspect(e.target.files?.[0], account)}
         />
         <button
           className={'drop ' + (file ? 'compact' : '')}
@@ -197,7 +205,7 @@ export function Importer({ item }) {
             e.preventDefault()
             inspect(e.dataTransfer.files[0], account)
           }}
-          onClick={() => ref.current.click()}
+          onClick={() => ref.current?.click()}
         >
           <FileUp size={file ? 19 : 30} />
           {file ? file.name : t('选择文件或将 CSV 拖到这里', 'Choose or drop a CSV here')}
@@ -245,7 +253,7 @@ export function Importer({ item }) {
                 {config('description', fields.description)}
                 {config('format', t('日期顺序', 'Date order'), { mdy: 'MM/DD/YYYY', dmy: 'DD/MM/YYYY' })}
 
-                {m.mode === 'split' ? (
+                {m!.mode === 'split' ? (
                   <>
                     {config('debit', t('支出列', 'Debit'))}
                     {config('credit', t('收入列', 'Credit'))}
@@ -254,6 +262,7 @@ export function Importer({ item }) {
                   config('amount', fields.amount)
                 )}
                 {config('id', t('交易编号（可选）', 'Transaction ID (optional)'))}
+                {config('category', t('银行分类（可选）', 'Bank category (optional)'))}
               </div>
             )}
             <small>
@@ -320,7 +329,7 @@ export function Importer({ item }) {
                               <CategorySelect
                                 value={overrides[r.line] || r.category}
                                 onChange={(e) =>
-                                  setOverrides({ ...overrides, [r.line]: e.target.value })
+                                  setOverrides({ ...overrides, [r.line]: e.target.value as Category })
                                 }
                               />
                             )}

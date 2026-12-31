@@ -1,23 +1,31 @@
+import type { Identity } from '../../server/http.ts'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
-import { promisify } from 'node:util'
-
-const derive = promisify(scrypt)
-const key = (password, salt) =>
-  derive(password, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 192 * 1024 * 1024 })
-export async function passwordHash(password) {
+const key = (password: string, salt: string) =>
+  new Promise<Buffer>((resolve, reject) =>
+    scrypt(password, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 192 * 1024 * 1024 }, (error, key) =>
+      error ? reject(error) : resolve(key),
+    ),
+  )
+export async function passwordHash(password: string) {
   if (password.length < 12 || password.length > 512) throw new Error('Use 12–512 characters.')
   const salt = randomBytes(16).toString('hex')
   return salt + ':' + (await key(password, salt)).toString('hex')
 }
-function credentials(env) {
+function credentials(env: NodeJS.ProcessEnv) {
   const mode = 'local'
-  if (!env.LOCAL_USERNAME || !/^\w{32}:[a-f0-9]{128}$/.test(env.LOCAL_PASSWORD_HASH))
+  if (
+    !env.LOCAL_USERNAME ||
+    !env.LOCAL_PASSWORD_HASH ||
+    !/^\w{32}:[a-f0-9]{128}$/.test(env.LOCAL_PASSWORD_HASH)
+  )
     throw new Error('Local login requires LOCAL_USERNAME and LOCAL_PASSWORD_HASH.')
   const [salt, hash] = env.LOCAL_PASSWORD_HASH.split(':')
-  const sessions = new Map(),
-    attempts = []
-  const session = (req) => req.headers.cookie?.match(/(?:^|;\s*)slowbooks=([a-f0-9]{64})(?:;|$)/)?.[1]
-  const cookie = (value) =>
+  const sessions = new Map<string, number>(),
+    attempts: number[] = []
+  const session = (req: IncomingMessage) =>
+    req.headers.cookie?.match(/(?:^|;\s*)slowbooks=([a-f0-9]{64})(?:;|$)/)?.[1] ?? ''
+  const cookie = (value: string) =>
     'slowbooks=' +
     value +
     '; HttpOnly; Path=/; SameSite=Lax; Max-Age=' +
@@ -26,10 +34,10 @@ function credentials(env) {
   let busy = false
   return {
     mode,
-    verify(req) {
-      return sessions.get(session(req)) > Date.now()
+    verify(req: IncomingMessage) {
+      return (sessions.get(session(req)) || 0) > Date.now()
     },
-    async login(b, res) {
+    async login(b: Record<string, unknown>, res: ServerResponse) {
       const now = Date.now()
       while (attempts[0] < now - 60000) attempts.shift()
       if (busy || attempts.length >= 6) return 'limited'
@@ -41,7 +49,7 @@ function credentials(env) {
         if (!valid || b.username !== env.LOCAL_USERNAME) return 'login'
         attempts.length = 0
         for (const [id, end] of sessions) if (end <= now) sessions.delete(id)
-        if (sessions.size >= 10) sessions.delete(sessions.keys().next().value)
+        if (sessions.size >= 10) sessions.delete(sessions.keys().next().value!)
         const id = randomBytes(32).toString('hex')
         sessions.set(id, now + 43200000)
         res.setHeader('Set-Cookie', cookie(id))
@@ -49,14 +57,14 @@ function credentials(env) {
         busy = false
       }
     },
-    logout(req, res) {
+    logout(req: IncomingMessage, res: ServerResponse) {
       sessions.delete(session(req))
       res.setHeader('Set-Cookie', cookie(''))
     },
   }
 }
 
-export function auth(env) {
+export function auth(env: NodeJS.ProcessEnv): Identity {
   const auth = credentials(env)
   return {
     mode: 'local',

@@ -1,4 +1,5 @@
-import React, { useState } from 'react'
+import type { Entry, Category } from '../shared/model.ts'
+import { useState } from 'react'
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -13,7 +14,7 @@ import { useApp, money, monthName, months, Empty } from './core'
 import { totals, categories } from '../shared/ledger'
 import { Transactions } from './transactions'
 const palette = ['#128568', '#77ceae', '#7d92e6', '#edb366', '#b7c3cb']
-function Spark({ values, color, name }) {
+function Spark({ values, color, name }: { values: number[]; color: string; name: string }) {
   const min = Math.min(...values),
     max = Math.max(...values)
   const pts = values.map((v, i) => [
@@ -39,18 +40,22 @@ function Spark({ values, color, name }) {
     </svg>
   )
 }
-function Metrics({ sum, previous, series }) {
+type Summary = ReturnType<typeof totals>
+type Series = (Summary & { label: string; rows: Entry[] })[]
+function Metrics({ sum, previous, series }: { sum: Summary; previous: Summary; series: Series }) {
   const { t } = useApp()
   return (
     <div className="metrics">
-      {[
-        ['income', t('总收入', 'Total income'), ArrowDownLeft, '#0b9772'],
-        ['expense', t('总支出', 'Total expenses'), ArrowUpRight, '#ed9063'],
-        ['profit', t('净利润', 'Net profit'), ChartNoAxesCombined, '#7079dc'],
-      ].map(([key, label, Icon, color]) => {
+      {(
+        [
+          ['income', t('总收入', 'Total income'), ArrowDownLeft, '#0b9772'],
+          ['expense', t('总支出', 'Total expenses'), ArrowUpRight, '#ed9063'],
+          ['profit', t('净利润', 'Net profit'), ChartNoAxesCombined, '#7079dc'],
+        ] as const
+      ).map(([key, label, Icon, color]) => {
         const diff = previous[key] ? ((sum[key] - previous[key]) / Math.abs(previous[key])) * 100 : null
-        const good = key === 'expense' ? diff <= 0 : diff >= 0
-        const Trend = diff < 0 ? TrendingDown : TrendingUp
+        const good = key === 'expense' ? (diff ?? 0) <= 0 : (diff ?? 0) >= 0
+        const Trend = (diff ?? 0) < 0 ? TrendingDown : TrendingUp
         return (
           <section key={key} className={'metric ' + key}>
             <div className="metric-label">
@@ -80,10 +85,10 @@ function Metrics({ sum, previous, series }) {
     </div>
   )
 }
-function Plot({ series }) {
-  const { t, en } = useApp()
+function Plot({ series }: { series: Series }) {
+  const { t } = useApp()
   const [quarter, setQuarter] = useState(false)
-  const [hover, setHover] = useState(null)
+  const [hover, setHover] = useState<number | null>(null)
   const list = quarter
     ? [0, 3, 6, 9].map((n, i) => ({
         label: 'Q' + (i + 1),
@@ -93,11 +98,11 @@ function Plot({ series }) {
   const values = list.flatMap((s) => [s.income, s.expense, 0])
   const scale = Math.max(...values) - Math.min(...values) || 40000
   const base = 10 ** Math.floor(Math.log10(scale / 4))
-  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((x) => x * base >= scale / 4) * base
+  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((x) => x * base >= scale / 4)! * base
   const bottom = Math.floor(Math.min(...values) / step) * step
   const count = Math.max(4, Math.ceil((Math.max(...values) - bottom) / step))
   const range = step * count
-  const axis = (n) =>
+  const axis = (n: number) =>
     n === 0
       ? '$0'
       : (n < 0 ? '−' : '') +
@@ -147,7 +152,7 @@ function Plot({ series }) {
           <div
             className="bar-wrap"
             key={i}
-            tabIndex="0"
+            tabIndex={0}
             onFocus={() => setHover(i)}
             onBlur={() => setHover(null)}
             onMouseEnter={() => setHover(i)}
@@ -182,14 +187,14 @@ function Plot({ series }) {
     </section>
   )
 }
-function Expenses({ sum }) {
+function Expenses({ sum }: { sum: Summary }) {
   const { cat, t } = useApp()
-  const [active, setActive] = useState(null)
-  const all = Object.entries(sum.groups)
+  const [active, setActive] = useState<number | null>(null)
+  const all = (Object.entries(sum.groups) as [Category, number][])
     .filter(([k, v]) => categories[k][2] === 'expense' && v < 0)
-    .map(([k, v]) => [cat(k), -v])
+    .map<[string, number]>(([k, v]) => [cat(k), -v])
     .sort((a, b) => b[1] - a[1])
-  const data =
+  const data: [string, number][] =
     all.length <= 5
       ? all
       : [...all.slice(0, 4), [t('其余分类', 'Others'), all.slice(4).reduce((a, x) => a + x[1], 0)]]
@@ -231,8 +236,8 @@ function Expenses({ sum }) {
               })}
             </svg>
             <div>
-              <span>{data[active]?.[0] || t('支出合计', 'Expenses')}</span>
-              <strong>{money(data[active]?.[1] ?? total).split('.')[0]}</strong>
+              <span>{data[active ?? -1]?.[0] || t('支出合计', 'Expenses')}</span>
+              <strong>{money(data[active ?? -1]?.[1] ?? total).split('.')[0]}</strong>
             </div>
           </div>
           <div className="slices">

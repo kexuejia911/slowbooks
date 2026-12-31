@@ -1,21 +1,22 @@
+import { stripTypeScriptTypes } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { strToU8, zipSync } from 'fflate'
-const read = (path) => new Uint8Array(readFileSync(path))
-const { version, license } = JSON.parse(readFileSync('package.json'))
+const read = (path: string) => new Uint8Array(readFileSync(path))
+const { version, license } = JSON.parse(readFileSync('package.json', 'utf8'))
 const dir = 'release/v' + version + '/'
 mkdirSync(dir, { recursive: true })
-const checks = []
-function output(name, bytes) {
+const checks: string[] = []
+function output(name: string, bytes: Uint8Array) {
   writeFileSync(dir + name, bytes)
   checks.push(createHash('sha256').update(bytes).digest('hex') + '  ' + name)
 }
 for (const edition of ['local', 'cloudflare']) {
   const cf = edition === 'cloudflare'
   execFileSync('npm', ['run', cf ? 'build' : 'build:local'], { stdio: 'inherit' })
-  const files = {}
-  const add = (name) => {
+  const files: Record<string, Uint8Array> = {}
+  const add = (name: string) => {
     files[name] = read(name)
   }
   for (const path of [
@@ -25,16 +26,19 @@ for (const edition of ['local', 'cloudflare']) {
     'README.md',
     'examples/bank.csv',
     'examples/credit.csv',
-    'shared/ledger.js',
-    'server/http.js',
-    'server/index.js',
-    'server/import.js',
-    'server/book.js',
-    'editions/' + edition + '/auth.js',
-    'editions/' + edition + '/start.js',
+    'shared/ledger.ts',
+    'shared/model.ts',
+    'shared/accounting.ts',
+    'server/schema.ts',
+    'server/http.ts',
+    'server/index.ts',
+    'server/import.ts',
+    'server/book.ts',
+    'editions/' + edition + '/auth.ts',
+    'editions/' + edition + '/start.ts',
   ])
     add(path)
-  if (!cf) add('editions/local/password.js')
+  if (!cf) add('editions/local/password.ts')
   for (const root of ['dist', 'node_modules/csv-parse', ...(cf ? ['node_modules/jose'] : [])]) {
     for (const file of readdirSync(root, { recursive: true, withFileTypes: true }))
       if (file.isFile()) add(file.parentPath + '/' + file.name)
@@ -58,7 +62,7 @@ for (const edition of ['local', 'cloudflare']) {
       version,
       license,
       type: 'module',
-      scripts: { start: 'node editions/' + edition + '/start.js' },
+      scripts: { start: 'node editions/' + edition + '/start.ts' },
     }),
   )
   files['compose.yaml'] = strToU8(
@@ -80,13 +84,13 @@ COPY node_modules ./node_modules
 RUN mkdir /app/data && chown node:node /app/data
 USER node
 EXPOSE 3000
-CMD ["node","editions/${edition}/start.js"]
+CMD ["node","editions/${edition}/start.ts"]
 `)
   const root = 'slowbooks-' + version + '-' + edition
   output(root + '.zip', zipSync({ [root]: files }))
 }
 // The standalone migration tool ships separately from the ZIP archives.
-const migration = readFileSync('tools/migrate.js', 'utf8')
+const migration = stripTypeScriptTypes(readFileSync('tools/migrate.ts', 'utf8'))
 const notice = readFileSync('NOTICE', 'utf8')
 const terms = readFileSync('LICENSE', 'utf8')
 output('slowbooks-migrate-' + version + '.mjs', strToU8(migration + '\n/*\n' + notice + terms + '*/\n'))

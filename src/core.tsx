@@ -1,23 +1,84 @@
+import type {
+  Account,
+  Entry,
+  Category,
+  Mode,
+  Book,
+  Action,
+  Actions,
+  ImportData,
+  Preview,
+} from '../shared/model.ts'
+import type { LucideIcon } from 'lucide-react'
 import React, { createContext, useContext, useEffect, useRef } from 'react'
 import { X, ChevronDown, Landmark, CreditCard, Check } from 'lucide-react'
-import { categories } from '../shared/ledger.js'
+import { categoryKeys } from '../shared/ledger.ts'
 
-export const Context = createContext(null)
-export const useApp = () => useContext(Context)
-export const pad = (n) => String(n).padStart(2, '0')
+export type Translate = (cn: string, en: string) => string
+export type Page =
+  'dashboard' | 'transactions' | 'accounts' | 'imports' | 'reconcile' | 'reports' | 'rules'
+export interface Filters {
+  period?: string
+  category?: Category
+  account?: number
+}
+export type DialogItems = {
+  entry: Entry
+  account:
+    | (Account & { next?: never })
+    | { next?: 'import' | null; id?: never; type?: never; name?: never; opening?: never }
+  import: Account
+  setup: { next?: 'account' | 'import' } | null
+}
+export type DialogState = {
+  [K in keyof DialogItems]: { key: K; item?: DialogItems[K] }
+}[keyof DialogItems]
+export type SaveAction = <K extends Action>(
+  action: K,
+  data: Actions[K],
+  success?: string | null,
+  next?: ((book: Book) => DialogState) | null,
+) => Promise<Book | undefined>
+export interface Workspace {
+  t: Translate
+  en: boolean
+  cat: (key: Category) => string
+  book: Book
+  year: string
+  years: string[]
+  setYear: (year: string) => void
+  demo: boolean
+  mode: Mode
+  filters: Filters
+  go: (page: Page, filters?: Filters) => void
+  open: <K extends keyof DialogItems>(key: K, item?: DialogItems[K]) => void
+  close: () => void
+  save: SaveAction
+  fail: (code: string) => void
+  busy: boolean
+  toast: React.ReactNode
+}
+export const Context = createContext<Workspace | null>(null)
+export function useApp() {
+  const ctx = useContext(Context)
+  if (!ctx) throw Error('Missing workspace')
+  return ctx
+}
+export const errorCode = (err: unknown) => (err instanceof Error ? err.message : 'network')
+export const pad = (n: number) => String(n).padStart(2, '0')
 const now = new Date()
 export const today = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-')
 export const currentYear = today.slice(0, 4)
-export const months = (year) => Array.from({ length: 12 }, (_, i) => year + '-' + pad(i + 1))
-export const money = (n, signed = false) =>
+export const months = (year: string) => Array.from({ length: 12 }, (_, i) => year + '-' + pad(i + 1))
+export const money = (n: number, signed = false) =>
   (n < 0 ? '−' : signed && n > 0 ? '+' : '') +
   '$' +
   (Math.abs(n) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-export const decimal = (n) => (n / 100).toFixed(2)
-export const amountClass = (n) => (n > 0 ? 'positive' : n < 0 ? 'negative' : '')
-export const monthName = (m, en) =>
+export const decimal = (n: number) => (n / 100).toFixed(2)
+export const amountClass = (n: number) => (n > 0 ? 'positive' : n < 0 ? 'negative' : '')
+export const monthName = (m: string, en: boolean) =>
   en ? new Date(m + '-01T00:00').toLocaleString('en-US', { month: 'short' }) : Number(m.slice(5)) + '月'
-export const dateLabel = (d, en) =>
+export const dateLabel = (d: string, en: boolean) =>
   en
     ? new Date(d + 'T00:00').toLocaleDateString('en-US', {
         month: 'short',
@@ -25,8 +86,8 @@ export const dateLabel = (d, en) =>
         year: 'numeric',
       })
     : d.replaceAll('-', '/')
-export function errorText(code, t) {
-  const messages = {
+export function errorText(code: string, t: Translate) {
+  const messages: Record<string, [string, string]> = {
     badCsv: [
       '无法解析 CSV，请检查引号、表头及文件编码。',
       'Check CSV quotes, headers and file encoding.',
@@ -53,7 +114,11 @@ export function errorText(code, t) {
   }
   return t(...(messages[code] || ['请检查必填项及金额格式。', 'Check required fields and amounts.']))
 }
-export async function api(action, data) {
+export function api(action: 'state'): Promise<Book & { mode: Mode }>
+export function api(action: 'preview', data: ImportData & { revision: number }): Promise<Preview>
+export function api(action: 'login' | 'logout', data: object): Promise<void>
+export function api<K extends Action>(action: K, data: Actions[K] & { revision: number }): Promise<Book>
+export async function api(action: string, data?: object) {
   const r = await fetch(
     '/api/' + action,
     data === undefined
@@ -77,11 +142,15 @@ export function Logo() {
     </div>
   )
 }
-export function Modal({ title, children, wide = false }) {
+export function Modal({
+  title,
+  children,
+  wide = false,
+}: React.PropsWithChildren<{ title: string; wide?: boolean }>) {
   const { close, t, toast } = useApp()
-  const ref = useRef()
+  const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
-    const d = ref.current
+    const d = ref.current!
     d.showModal()
     return () => d.close()
   }, [])
@@ -106,7 +175,8 @@ export function Modal({ title, children, wide = false }) {
     </dialog>
   )
 }
-export function Select({ icon: Icon, children, className = '', ...rest }) {
+type SelectProps = React.SelectHTMLAttributes<HTMLSelectElement> & { icon?: LucideIcon }
+export function Select({ icon: Icon, children, className = '', ...rest }: SelectProps) {
   return (
     <div className={'select ' + className + (Icon ? ' has-icon' : '')}>
       {Icon && <Icon size={16} />}
@@ -115,7 +185,7 @@ export function Select({ icon: Icon, children, className = '', ...rest }) {
     </div>
   )
 }
-export function AccountSelect({ all = false, ...props }) {
+export function AccountSelect({ all = false, ...props }: SelectProps & { all?: boolean }) {
   const { book, t } = useApp()
   return (
     <Select aria-label={t('账户', 'Account')} {...props}>
@@ -128,12 +198,16 @@ export function AccountSelect({ all = false, ...props }) {
     </Select>
   )
 }
-export function CategorySelect({ all = false, excludePending = false, ...props }) {
+export function CategorySelect({
+  all = false,
+  excludePending = false,
+  ...props
+}: SelectProps & { all?: boolean; excludePending?: boolean }) {
   const { cat, t } = useApp()
   return (
     <Select aria-label={t('分类', 'Category')} {...props}>
       {all && <option value="">{t('全部分类', 'All categories')}</option>}
-      {Object.keys(categories)
+      {categoryKeys
         .filter((k) => !excludePending || k !== 'pending')
         .map((k) => (
           <option key={k} value={k}>
@@ -143,7 +217,7 @@ export function CategorySelect({ all = false, excludePending = false, ...props }
     </Select>
   )
 }
-export function AccountIcon({ account }) {
+export function AccountIcon({ account }: { account: Account }) {
   const Icon = account.type === 'credit' ? CreditCard : Landmark
   return (
     <i className={'tile ' + account.type}>
@@ -151,7 +225,7 @@ export function AccountIcon({ account }) {
     </i>
   )
 }
-export function Save({ children, disabled }) {
+export function Save({ children, disabled }: React.PropsWithChildren<{ disabled?: boolean }>) {
   const { t, busy } = useApp()
   return (
     <button className="primary" type="submit" disabled={disabled || busy}>
@@ -160,10 +234,20 @@ export function Save({ children, disabled }) {
     </button>
   )
 }
-export function Empty({ children }) {
+export function Empty({ children }: React.PropsWithChildren) {
   return <div className="empty">{children}</div>
 }
-export function Pages({ count, page, setPage, limit = 25 }) {
+export function Pages({
+  count,
+  page,
+  setPage,
+  limit = 25,
+}: {
+  count: number
+  page: number
+  setPage: (page: number) => void
+  limit?: number
+}) {
   const { t } = useApp()
   const max = Math.ceil(count / limit)
   return max > 1 ? (

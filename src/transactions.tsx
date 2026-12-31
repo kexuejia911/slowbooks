@@ -1,3 +1,4 @@
+import type { Entry as Transaction, EditEntry } from '../shared/model.ts'
 import React, { useState } from 'react'
 import {
   Search,
@@ -6,7 +7,6 @@ import {
   ArrowDownLeft,
   Ellipsis,
   Trash2,
-  ChevronDown,
   ArrowLeftRight,
 } from 'lucide-react'
 import {
@@ -24,11 +24,10 @@ import {
   Save,
   Modal,
   months,
-  monthName,
 } from './core'
 import { categories, cents } from '../shared/ledger'
 
-export function Mark({ row }) {
+export function Mark({ row }: { row: Transaction }) {
   const name = row.description.toLowerCase()
   if (name.startsWith('stripe')) return <i className="brand stripe">s</i>
   if (name.startsWith('adobe'))
@@ -65,7 +64,7 @@ export function Mark({ row }) {
     </i>
   )
 }
-export function Transactions({ rows }) {
+export function Transactions({ rows }: { rows: Transaction[] }) {
   const { book, t, en, cat, open } = useApp()
   if (!rows.length) return <Empty>{t('没有符合条件的交易', 'No transactions found')}</Empty>
   return (
@@ -115,16 +114,17 @@ export function Transactions({ rows }) {
   )
 }
 export function Ledger() {
-  const { book, open, t, filters, years, en } = useApp()
+  const { book, open, t, filters, years } = useApp()
   const [q, setQ] = useState(''),
     [account, setAccount] = useState(filters.account || ''),
     [period, setPeriod] = useState(filters.period || ''),
-    [category, setCategory] = useState(filters.category || ''),
+    [category, setCategory] = useState<string>(filters.category || ''),
     [page, setPage] = useState(0)
-  const update = (fn) => (e) => {
-    setPage(0)
-    fn(e.target.value)
-  }
+  const update =
+    (fn: (value: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+      setPage(0)
+      fn(e.target.value)
+    }
   const rows = book.entries.filter(
     (r) =>
       (!account || r.account == account) &&
@@ -176,9 +176,9 @@ export function Ledger() {
     </section>
   )
 }
-export function Entry({ item }) {
+export function Entry({ item }: { item?: Transaction }) {
   const { book, save, t, fail, demo, open } = useApp()
-  const [row, setRow] = useState(
+  const [row, setRow] = useState<EditEntry>(
     item || {
       account: book.accounts[0]?.id,
       date: today,
@@ -195,17 +195,18 @@ export function Entry({ item }) {
     item &&
     (item.batch ||
       book.checks.some((c) => c.account === item.account && c.month >= item.date.slice(0, 7)))
-  const bind = (key) => ({
+  const bind = (key: 'description' | 'date' | 'account' | 'category' | 'note') => ({
     value: row[key],
-    onChange: (e) =>
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
       setRow({ ...row, [key]: key === 'account' ? Number(e.target.value) : e.target.value }),
   })
-  const submit = async (e) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!cents(amount)) return fail('amount')
+    const value = cents(amount)
+    if (!value) return fail('amount')
     await save('entry', {
       ...row,
-      amount: cents(amount),
+      amount: value,
       keyword: remember && row.category !== 'pending' ? keyword : '',
     })
   }
