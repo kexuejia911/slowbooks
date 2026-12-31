@@ -32,20 +32,23 @@ curl -q -fsSL --proto '=https' https://github.com/kexuejia911/slowbooks/releases
 
 ### Sign-in & access options
 
-The wizard downloads and verifies only the edition you choose, extracting into `slowbooks/` without overwriting an existing directory:
+First choose **how to sign in**, then pick one of the two **access options** listed under that method.
 
-| Sign-in method | Access option | Hostname | Host ports |
-| --- | --- | --- | --- |
-| **1 · Cloudflare Access** (default) | 1 · Cloudflare Tunnel (default) | Your domain | No inbound ports |
-| **1 · Cloudflare Access** | 2 · Caddy automatic HTTPS | Your domain | TCP 80 and 443 |
-| **2 · Username and password** | 1 · Caddy automatic HTTPS (default) | Your domain | TCP 80 and 443 |
-| **2 · Username and password** | 2 · HTTP on this computer only | `localhost` | `127.0.0.1:3000` (adjustable) |
+#### Sign in with Cloudflare Access (default)
 
-> Want zero domain or cloud dependencies? Choose **Username and password + HTTP on this computer only + local snapshots**.
+- **Cloudflare Tunnel (default)** requires your own domain and a tunnel token. No inbound ports are needed.
+- **Caddy automatic HTTPS** requires your own domain and open TCP ports 80 and 443.
+
+#### Sign in with a username and password
+
+- **Caddy automatic HTTPS (default)** requires your own domain and open TCP ports 80 and 443.
+- **HTTP on this computer only** works without a domain. The default address is `http://localhost:3000`, and you can change the port.
+
+> If you only use SlowBooks on this computer, choose **Username and password**, **HTTP on this computer only**, and **local backups only** to run without a domain or cloud services.
 
 ### What the wizard does
 
-1. **Choose language & sign-in method**: Simplified Chinese or English; Cloudflare Access or username/password (bound on first start). Choose **1** for a new installation (**2** to restore a backup, **3** to move servers).
+1. **Choose your language and sign-in method**. The wizard downloads and verifies the selected edition, then extracts it into `slowbooks/` without overwriting an existing directory. For a fresh setup, choose **New installation**. To restore a backup or move servers, use the original ledger’s sign-in method.
 2. **Choose access option**: Enter a lowercase hostname (such as `books.example.com`, no scheme or path), or confirm the port for `localhost`.
 3. **Configure credentials**: For Access, enter your team domain, AUD, and allowed email (plus tunnel token for Tunnel). For password sign-in, set a username and 12–512 character password.
 4. **Choose backups & start**: Local snapshots by default, or add Cloudflare R2 / Amazon S3. Setup generates encryption keys, writes `slowbooks/.env` (`chmod 600`), and builds and starts the containers.
