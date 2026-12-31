@@ -72,7 +72,7 @@ export async function decryptSnapshot(input: string, temp: string, encodedKey?: 
 }
 
 type Upload = (request: Request) => Promise<Response>
-function configure(env: NodeJS.ProcessEnv, mode: Mode, send: Upload) {
+export function bucketClient(env: NodeJS.ProcessEnv, mode: Mode) {
   const s3 = env.BACKUP_REMOTE === 's3'
   const region = s3 ? env.BACKUP_REGION : 'auto'
   const jurisdiction = env.BACKUP_R2_JURISDICTION || ''
@@ -92,16 +92,15 @@ function configure(env: NodeJS.ProcessEnv, mode: Mode, send: Upload) {
     bucket.includes('..') ||
     prefix.length > 800 ||
     prefix.split('/').some((s) => !/^[-A-Za-z0-9_][-.A-Za-z0-9_]*$/.test(s)) ||
-    env.LEDGER_ENCRYPTION_KEY === env.BACKUP_ENCRYPTION_KEY ||
+    !['cloudflare', 'local'].includes(mode) ||
     !accessKeyId?.trim() ||
     !secretAccessKey?.trim()
   )
     throw Error('Invalid remote backup configuration')
-  const key = keyBytes(env.BACKUP_ENCRYPTION_KEY)
   const host = s3
     ? 's3.' + region + '.amazonaws.com' + (region.startsWith('cn-') ? '.cn' : '')
     : [id, jurisdiction, 'r2.cloudflarestorage.com'].filter(Boolean).join('.')
-  const root = 'https://' + host + '/' + bucket + '/' + prefix + '/' + mode + '/'
+  const url = 'https://' + host + '/' + bucket
   const client = new AwsClient({
     service: 's3',
     region,
@@ -109,6 +108,15 @@ function configure(env: NodeJS.ProcessEnv, mode: Mode, send: Upload) {
     secretAccessKey,
     sessionToken: env.BACKUP_SESSION_TOKEN || undefined,
   })
+  return { client, url, prefix: prefix + '/' + mode + '/' }
+}
+
+function configure(env: NodeJS.ProcessEnv, mode: Mode, send: Upload) {
+  const { client, url, prefix } = bucketClient(env, mode)
+  const root = url + '/' + prefix
+  if (env.LEDGER_ENCRYPTION_KEY === env.BACKUP_ENCRYPTION_KEY)
+    throw Error('Invalid remote backup configuration')
+  const key = keyBytes(env.BACKUP_ENCRYPTION_KEY)
   return async (file: string, day: string) => {
     const encrypted = file + '.' + randomUUID() + '.enc'
     try {

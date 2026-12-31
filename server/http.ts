@@ -4,6 +4,7 @@ import type { openBook } from './book.ts'
 import type { Mode, Requests } from '../shared/model.ts'
 export interface Identity {
   mode: Mode
+  site: ReturnType<typeof import('./site.ts').site>
   authorize(ctx: {
     api: boolean
     path: string
@@ -64,6 +65,8 @@ export function app(
       res.end(JSON.stringify(value))
     }
     try {
+      if (!auth.site.accepts(req)) return json(421, { error: 'site' })
+      if (!auth.site.local) res.setHeader('Strict-Transport-Security', 'max-age=31536000')
       const path = (req.url || '').split('?')[0]
       const post = req.method === 'POST'
       const api = path.startsWith('/api/')

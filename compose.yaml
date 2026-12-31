@@ -6,14 +6,21 @@ services:
       target: cloudflare
     restart: unless-stopped
     stop_grace_period: 150s
-    env_file: .env
-    ports:
-      - "127.0.0.1:3000:3000"
+    env_file: ${SLOWBOOKS_ENV_FILE:-.env}
+    healthcheck:
+      test: ["CMD", "node", "server/health.ts", "cloudflare"]
+      interval: 30s
+      start_period: 10s
+      start_interval: 2s
+      timeout: 5s
+      retries: 3
     volumes:
       - ledger:/app/data
       - snapshots:/app/backups
     environment:
       BACKUP_DIR: /app/backups
+      SLOWBOOKS_DOMAIN: ${SLOWBOOKS_DOMAIN:?Set SLOWBOOKS_DOMAIN}
+      SLOWBOOKS_COMPOSE_INGRESS: missing
     security_opt:
       - no-new-privileges:true
     cap_drop:

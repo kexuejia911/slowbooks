@@ -1,19 +1,10 @@
+import { site } from '../../server/site.ts'
 import type { Identity } from '../../server/http.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
-const key = (password: string, salt: string) =>
-  new Promise<Buffer>((resolve, reject) =>
-    scrypt(password, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 192 * 1024 * 1024 }, (error, key) =>
-      error ? reject(error) : resolve(key),
-    ),
-  )
-export async function passwordHash(password: string) {
-  if (password.length < 12 || password.length > 512) throw new Error('Use 12–512 characters.')
-  const salt = randomBytes(16).toString('hex')
-  return salt + ':' + (await key(password, salt)).toString('hex')
-}
-function credentials(env: NodeJS.ProcessEnv) {
-  const mode = 'local'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { deriveKey } from './password.ts'
+
+function credentials(env: NodeJS.ProcessEnv, local: boolean) {
   if (
     !env.LOCAL_USERNAME ||
     !env.LOCAL_PASSWORD_HASH ||
@@ -30,10 +21,9 @@ function credentials(env: NodeJS.ProcessEnv) {
     value +
     '; HttpOnly; Path=/; SameSite=Lax; Max-Age=' +
     (value ? 43200 : 0) +
-    (env.COOKIE_SECURE === 'false' ? '' : '; Secure')
+    (local ? '' : '; Secure')
   let busy = false
   return {
-    mode,
     verify(req: IncomingMessage) {
       return (sessions.get(session(req)) || 0) > Date.now()
     },
@@ -45,7 +35,7 @@ function credentials(env: NodeJS.ProcessEnv) {
       if (typeof b.password !== 'string' || b.password.length > 512) return 'login'
       busy = true
       try {
-        const valid = timingSafeEqual(await key(b.password, salt), Buffer.from(hash, 'hex'))
+        const valid = timingSafeEqual(await deriveKey(b.password, salt), Buffer.from(hash, 'hex'))
         if (!valid || b.username !== env.LOCAL_USERNAME) return 'login'
         attempts.length = 0
         for (const [id, end] of sessions) if (end <= now) sessions.delete(id)
@@ -65,9 +55,11 @@ function credentials(env: NodeJS.ProcessEnv) {
 }
 
 export function auth(env: NodeJS.ProcessEnv): Identity {
-  const auth = credentials(env)
+  const access = site(env, 'local')
+  const auth = credentials(env, access.local)
   return {
     mode: 'local',
+    site: access,
     async authorize({ api, path, post, req, res, body, json }) {
       if (!api) return true
 

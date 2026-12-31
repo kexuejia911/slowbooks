@@ -10,7 +10,8 @@ import { once } from 'node:events'
 import { strict as assert } from 'node:assert'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { auth, passwordHash } from '../editions/local/auth.ts'
+import { auth } from '../editions/local/auth.ts'
+import { passwordHash } from '../editions/local/password.ts'
 import { openBook } from '../server/book.ts'
 import { app } from '../server/http.ts'
 const password = randomUUID()
@@ -37,7 +38,8 @@ const server = app(
   auth({
     LOCAL_USERNAME: 'demo',
     LOCAL_PASSWORD_HASH: await passwordHash(password),
-    COOKIE_SECURE: 'false',
+    SLOWBOOKS_DOMAIN: 'localhost',
+    SLOWBOOKS_INGRESS: 'localhost',
   }),
   backups,
 )
@@ -92,7 +94,7 @@ try {
       animations: 'disabled',
     })
   }
-  await page.goto('http://127.0.0.1:' + (server.address() as AddressInfo).port)
+  await page.goto('http://localhost:' + (server.address() as AddressInfo).port)
   await page.locator('[name=username]').fill('demo')
   await page.locator('[name=password]').fill(password)
   await btn('登录')

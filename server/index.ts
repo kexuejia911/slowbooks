@@ -10,13 +10,14 @@ export function start(auth: (env: NodeJS.ProcessEnv) => Identity) {
   if (existsSync('.env')) process.loadEnvFile()
   process.umask(0o077)
   const identity = auth(process.env)
+  const container = process.env.SLOWBOOKS_CONTAINER === '1'
+  const host = container && identity.site.local ? '0.0.0.0' : '127.0.0.1'
+  const port = Number(container ? 3000 : process.env.SLOWBOOKS_PORT || 3000)
   const dir = resolve(process.env.DATA_DIR || 'data')
   mkdirSync(dir, { recursive: true })
   const key = process.env.LEDGER_ENCRYPTION_KEY || ''
   const file = resolve(dir, 'slowbooks.sqlite')
   const book = openBook(file, identity.mode, key)
-  const host = process.env.HOST || '127.0.0.1',
-    port = Number(process.env.PORT || 3000)
   const remote = remoteBackups(process.env, identity.mode)
   const backups = snapshots(
     file,

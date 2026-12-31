@@ -514,7 +514,7 @@ export function Setup({ item }: { item?: DialogItems['setup'] }) {
         </label>
         <div className="summary">
           USD · <ShieldCheck size={16} />
-          {mode === 'cloudflare' ? 'Cloudflare Access' : t('本地登录', 'Local login')}
+          {mode === 'cloudflare' ? 'Cloudflare Access' : t('独立登录', 'Self-managed login')}
         </div>
         {!demo && <History />}
         <footer>

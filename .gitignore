@@ -7,6 +7,8 @@ data/
 !examples/*.csv
 *.zip
 .env*
+.slowbooks-docker
+.slowbooks-docker.*
 !.env.example
 .DS_Store
 *.log

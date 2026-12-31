@@ -1,3 +1,4 @@
+import { site } from '../../server/site.ts'
 import type { Identity } from '../../server/http.ts'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 export function auth(env: NodeJS.ProcessEnv, keys?: CryptoKey): Identity {
@@ -11,6 +12,7 @@ export function auth(env: NodeJS.ProcessEnv, keys?: CryptoKey): Identity {
   const jwks = keys ?? createRemoteJWKSet(new URL(issuer + '/cdn-cgi/access/certs'))
   return {
     mode,
+    site: site(env, mode),
     async authorize({ req, json }) {
       const token = req.headers['cf-access-jwt-assertion']
       if (typeof token !== 'string' || !token) return json(403, { error: 'access' })

@@ -1,0 +1,5 @@
+FROM caddy:2.11.9-alpine AS upstream
+FROM scratch
+COPY --from=upstream /usr/bin/caddy /usr/bin/caddy
+COPY --from=upstream /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+ENV XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config

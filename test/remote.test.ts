@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync, existsSy
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomBytes, createHash } from 'node:crypto'
+import { recoveryBucket } from '../server/recovery.ts'
 import { remoteBackups } from '../server/remote.ts'
 import { snapshots, restoreEncrypted, verify } from '../server/backup.ts'
 import { openBook } from '../server/book.ts'
@@ -230,4 +231,103 @@ test('R2 jurisdiction endpoint is independent of login edition, invalid local ba
       local.status.verified.slice(0, 10) +
       '.sqlite.enc',
   ])
+})
+
+for (const provider of ['r2', 's3']) {
+  test(
+    provider +
+      ' recovery lists the edition prefix across pages and restores the selected ciphertext',
+    async (t) => {
+      const { dir, book } = setup(t)
+      const env = {
+        ...settings,
+        BACKUP_REMOTE: provider,
+        BACKUP_R2_JURISDICTION: 'eu',
+        BACKUP_SESSION_TOKEN: 'fixture-token',
+      }
+      let encrypted: ArrayBuffer | undefined
+      const remote = remoteBackups(env, 'local', async (request) => {
+        encrypted = await request.arrayBuffer()
+        return new Response()
+      })!
+      const local = snapshots(book.db, 'local', dir, localKey, remote)
+      await local.save()
+      await remote.finish()
+      assert.ok(encrypted)
+      const prefix = 'example/books/local/'
+      const name = '2026-02-12.sqlite.enc'
+      const tag = '"etag-1"'
+      const contents = (key: string) =>
+        '<Contents><Key>' + key + '</Key><ETag>&quot;etag-1&quot;</ETag></Contents>'
+      const requests: Request[] = []
+      const bucket = recoveryBucket(env, 'local', async (request) => {
+        requests.push(request)
+        const target = new URL(request.url)
+        if (!target.search) return new Response(encrypted)
+        const more = target.searchParams.has('continuation-token')
+        return new Response(
+          '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
+            (more
+              ? contents(prefix + name) + '<IsTruncated>false</IsTruncated>'
+              : contents(prefix + '2025-01-01.sqlite.enc') +
+                contents(prefix + 'extra/' + name) +
+                contents('example/books/cloudflare/' + name) +
+                contents(prefix + '../' + name) +
+                contents(prefix + 'latest.sqlite') +
+                '<IsTruncated>true</IsTruncated><NextContinuationToken>ab+/=&amp;xyz</NextContinuationToken>') +
+            '</ListBucketResult>',
+        )
+      })
+      assert.deepEqual(await bucket.list(), [
+        { name, tag },
+        { name: '2025-01-01.sqlite.enc', tag },
+      ])
+      const output = join(dir, 'new.sqlite')
+      await assert.rejects(bucket.restore('../' + name, tag, output, localKey, key))
+      await bucket.restore(name, tag, output, localKey, key)
+      await assert.rejects(bucket.restore(name, tag, output, localKey, key), /already exists/)
+      assert.equal(verify(output, 'local', localKey), 1)
+      assert.equal(requests.length, 3)
+      for (const [i, request] of requests.entries()) {
+        const url = new URL(request.url)
+        assert.equal(request.method, 'GET')
+        assert.equal(request.redirect, 'error')
+        assert.match(request.headers.get('authorization')!, /AWS4-HMAC-SHA256/)
+        assert.equal(request.headers.get('x-amz-security-token'), 'fixture-token')
+        assert.equal(
+          url.host,
+          provider === 's3'
+            ? 's3.us-west-2.amazonaws.com'
+            : settings.BACKUP_R2_ACCOUNT_ID + '.eu.r2.cloudflarestorage.com',
+        )
+        if (i < 2) {
+          assert.equal(url.pathname, '/sample-bucket')
+          assert.equal(url.searchParams.get('prefix'), prefix)
+          assert.equal(url.searchParams.get('list-type'), '2')
+          assert.equal(url.searchParams.get('continuation-token'), i === 0 ? null : 'ab+/=&xyz')
+        } else {
+          assert.equal(url.pathname, '/sample-bucket/' + prefix + name)
+          assert.equal(request.headers.get('if-match'), tag)
+        }
+      }
+    },
+  )
+}
+
+test('recovery rejects incomplete, malformed or looping pages and never installs a changed or invalid object', async (t) => {
+  const { dir } = setup(t)
+  for (const xml of [
+    '<Bad/>',
+    '<ListBucketResult>',
+    '<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>loop</NextContinuationToken></ListBucketResult>',
+    '<!DOCTYPE x><ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>',
+  ]) {
+    await assert.rejects(recoveryBucket(settings, 'local', async () => new Response(xml)).list())
+  }
+  const output = join(dir, 'missing.sqlite')
+  for (const status of [403, 412, 200]) {
+    const bucket = recoveryBucket(settings, 'local', async () => new Response('test', { status }))
+    await assert.rejects(bucket.restore('2026-02-02.sqlite.enc', '"tag"', output, localKey, key))
+    assert.ok(!existsSync(output))
+  }
 })

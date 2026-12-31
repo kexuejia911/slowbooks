@@ -1,0 +1,18 @@
+services:
+  slowbooks:
+    environment:
+      SLOWBOOKS_COMPOSE_INGRESS: tunnel
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    network_mode: service:slowbooks
+    depends_on:
+      slowbooks:
+        condition: service_healthy
+        restart: true
+    restart: unless-stopped
+    env_file: .env.tunnel
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:2000", "run"]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

@@ -1,0 +1,7 @@
+services:
+  slowbooks:
+    environment:
+      SLOWBOOKS_COMPOSE_INGRESS: localhost
+      SLOWBOOKS_PORT: ${SLOWBOOKS_PORT:-3000}
+    ports:
+      - "127.0.0.1:${SLOWBOOKS_PORT:-3000}:3000"

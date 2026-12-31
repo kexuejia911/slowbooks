@@ -1,71 +1,143 @@
 # SlowBooks
 
+**简体中文** · [English](README.en.md)
+
 面向单人 LLC 的开源美元账本。每月导入银行和信用卡 CSV，系统自动生成借贷分录、总账和报表。可按月对账，年末一次下载会计资料包。支持简体中文和英文，单用户自托管，采用 [Apache License 2.0](LICENSE)。
 
 ![SlowBooks 示例账本的年度收支与近期交易](docs/overview.png)
 
-[部署](#部署) · [每月怎么用](#每月怎么用) · [备份与恢复](#备份与恢复) · [换登录版本](#换登录版本) · [开发](#开发)
+[部署](#部署) · [升级](#一键升级) · [每月怎么用](#每月怎么用) · [备份与恢复](#备份与恢复) · [更改登录方式](#更改登录方式) · [开发](#开发)
 
 ## 部署
 
-**0.6.0 使用格式 3，需要全新数据目录和备份目录。** 首个 GitHub Release 前不提供旧开发版升级。原来的数据卷、快照和密钥请单独保管，新版会拒绝打开旧账本。登录版本间的离线迁移工具仅支持同一账本格式。
+**v0.1.0 使用账本格式 3，需要全新的数据目录和备份目录。** 首个正式版不支持从旧开发版升级。原来的数据卷、快照和密钥请单独保管，新版会拒绝打开旧账本。更改登录方式的离线工具仅支持同一账本格式。
 
-**最低运行版本为 Node.js 24.24.0。** 两个发行版的 Docker 镜像都使用 `node:24.24.0-alpine`。在主机直接运行服务、恢复快照或迁移账本前，请用 `node -v` 确认版本。旧版 Node.js 在写入失败后重新加载账本时可能崩溃，程序会在打开账本前检查版本。
+### 安装向导
 
-两个版本都必须设置 `LEDGER_ENCRYPTION_KEY`。首次部署时在可信终端运行一次 `openssl rand -base64 32`，将结果填入下文创建的 `.env`，并在数据卷之外单独离线保存。每次启动、恢复和登录版本迁移都要使用原密钥。**丢失后无法恢复账本或任何快照。** 不要覆盖现有密钥，不要复用登录密码、异地备份密钥或导出密码。
+在 Linux、macOS 或 WSL 2 的 Bash 中运行向导。向导优先复用已有的 Docker 环境，缺少工具时会列出需要安装的开源组件，确认后再安装。不会安装 Docker Desktop，宿主机无需安装 Node.js。
 
-### 先选一个发行版
+**先确认 Docker 环境。** 首次运行时，向导列出当前上下文和其他使用本地 Unix 套接字的上下文。成功部署后，向导会在安装目录的 `.slowbooks-docker` 中记录所选环境名称和可用的引擎标识。下次运行向导或一键升级时，按回车确认上次的环境，或输入其他编号。向导不会改变 Docker 的全局默认上下文。取消或部署失败会保留原记录。
 
-| 发行版 | 身份验证 | 适用场景 |
-| --- | --- | --- |
-| **cloudflare（默认）** | Cloudflare Access，源站验证 JWT 和唯一允许的邮箱 | 通过 Cloudflare Tunnel 访问自己的服务器 |
-| local（可选） | 本地用户名与密码，内存会话 | 无 Access 的内网环境。不建议直接暴露到公网 |
+**不同引擎的数据卷相互独立。** 如果上次的环境不在列表中，向导会要求明确选择。若引擎标识与记录不符，会再次请求确认。已有部署记录时，重启和升级前还会检查原账本卷，找不到就停止。设置了 `DOCKER_HOST` 或 `DOCKER_CONTEXT` 时只提供指定目标，不保存主机地址或凭据。手动管理时沿用向导打印的命令，例如 `docker --context colima compose ps`。
 
-两个发行包只带各自的登录实现。没有运行时切换参数、注册或访客入口。首次启动会把发行版写入 SQLite，之后用另一版本打开同一账本会拒绝启动。管理员仍须保护数据卷、主机和环境配置。持有主机写权限的人可以直接修改数据文件。
+**已安装但没启动时**，可按提示查看启动选项（`s`），输入对应字母启动应用，或手动启动后回车重试。向导能识别 Docker Desktop、OrbStack、Rancher Desktop、Colima、Podman 和 Lima 等常见环境。检测到这些环境后，启动失败不会触发另装引擎。应用本身可能在启动时改变当前上下文，请核对向导显示的目标。兼容环境仍需要 Docker CLI、可用的 Docker API、Compose 和 Buildx。仅安装 Podman 或使用 containerd 模式时，请先配置兼容接口并验证构建和运行能力。
 
-下载对应的 `slowbooks-0.6.0-cloudflare.zip` 或 `slowbooks-0.6.0-local.zip`，解压并进入其中的文件夹。两个 ZIP 均含预构建网页、运行依赖和独立 Compose 配置。下文使用固定项目名 `slowbooks`，这样以后换发行包目录也会使用相同的数据卷。不同账本须用不同项目名。
+| 环境 | 向导会做什么 |
+| --- | --- |
+| [Ubuntu](https://docs.docker.com/engine/install/ubuntu/) 或 [Debian](https://docs.docker.com/engine/install/debian/) | 在启用 systemd 的主机上使用 APT。全新安装时按需添加 Docker 官方软件源，安装 Docker Engine、Compose 和 Buildx，启动服务并设置开机自启。 |
+| [Fedora](https://docs.docker.com/engine/install/fedora/)、[CentOS Stream](https://docs.docker.com/engine/install/centos/) 或 [RHEL](https://docs.docker.com/engine/install/rhel/) | 在启用 systemd 的主机上通过 DNF 和 Docker 官方软件源安装。 |
+| macOS | 全新安装需要 [Homebrew](https://brew.sh/)。按需安装 [Colima](https://formulae.brew.sh/formula/colima)、Docker CLI、Compose 和 Buildx，优先复用已有插件，确认后在用户 Docker 配置目录链接缺少的插件。 |
+| WSL 2 | 优先复用可用的 Docker 集成。发现 Docker Desktop 时请在 Windows 启动并检查 WSL 集成。没有现成环境时，受支持的发行版可[启用 systemd](https://learn.microsoft.com/en-us/windows/wsl/systemd) 后按 Linux 方式安装。 |
 
-如果从源码安装，使用 `git clone https://github.com/kexuejia911/slowbooks.git` 并进入 `slowbooks`。默认版可直接按下面的步骤操作。本地版在源码目录中将命令里的 `.env.example` 换成 `.env.local.example`，将所有 `docker compose -p slowbooks` 换成 `docker compose -p slowbooks -f compose.local.yaml`。
+Linux 上请使用 root 或有 sudo 权限的用户。若当前用户无法访问本机 Docker，向导会询问是否仅在本次使用 `sudo docker`。不会自动加入[高权限的 docker 用户组](https://docs.docker.com/engine/install/linux-postinstall/)、放宽套接字权限或强行卸载冲突包。遇到其他平台、软件包冲突或自定义 Docker 上下文，请先确认 `docker info`、`docker compose version` 和 `docker buildx version` 均可用，再重试。
 
-### Cloudflare Access 版
+这套开源运行环境无需 Docker Desktop 订阅。如果希望不依赖域名和云服务，可选用户名密码登录、localhost 和仅本地备份。服务器、域名和可选的异地存储可能产生费用。
 
-1. 在 Cloudflare Zero Trust 创建一个 Self-hosted 应用，保护整个站点域名，包括 `/api/*`，仅允许自己的邮箱。使用 RS256。将 Cloudflare Tunnel 的源站指向宿主机的 `http://127.0.0.1:3000`，这里假设 cloudflared 运行在宿主机上。
-2. 运行 `cp .env.example .env` 和 `chmod 600 .env`。填入账本密钥、团队域名、应用的 Application Audience (AUD) Tag 和允许登录的邮箱。域名使用团队的 cloudflareaccess.com 地址。
-3. 启动服务，然后从 Access 保护的 HTTPS 域名打开。
-
-```dotenv
-LEDGER_ENCRYPTION_KEY=replace-with-generated-base64-key
-CF_TEAM_DOMAIN=https://your-team.cloudflareaccess.com
-CF_AUD=replace-with-application-aud
-CF_EMAIL=owner@example.com
-```
+[v0.1.0 发布附件](https://github.com/kexuejia911/slowbooks/releases/tag/v0.1.0) 上线后，在空目录运行下面这条命令。所有登录方式共用一个安装脚本。
 
 ```sh
-docker compose -p slowbooks up -d --build
-docker compose -p slowbooks logs --tail=30
+curl -q -fsSL --proto '=https' https://github.com/kexuejia911/slowbooks/releases/download/v0.1.0/install.sh -o install.sh && bash install.sh
 ```
 
-源站读取 `Cf-Access-Jwt-Assertion`，从团队的 JWKS 端点获取签名公钥，校验签名、签发者、应用、时效和邮箱。直接请求源站得到 403 是正常行为。服务器需要能出站访问该团队域名。详见 [Cloudflare 官方 JWT 验证指南](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)。
+如果没有 curl，可用浏览器或 wget 从发行页下载 `install.sh`，然后运行 `bash install.sh`。安装脚本可在下载发行包前补齐 curl、unzip 和 SHA-256 校验工具。向导只下载所选登录方式对应的安装包，校验后解压到当前目录的 `slowbooks/`，不会覆盖已有目录。
 
-### 本地版
+选好语言和登录方式后，选 **1** 全新安装、**2** [恢复备份](#向导恢复与服务器迁移) 或 **3** [迁移服务器](#向导恢复与服务器迁移)。恢复和迁移时请选择原账本的登录方式。以下步骤适用于全新安装。
 
-在本地版目录运行以下命令，用 Bash 或 Zsh 输入至少 12 位的长密码。密码通过标准输入传递。生成的随机盐和 scrypt 哈希只有一行，将该行填入 .env 对应项。请勿把明文密码填入配置或命令行。
+1. **选择语言和登录方式。** 语言选 **1** 简体中文或 **2** 英文。登录方式选 **1** Cloudflare Access（默认）或 **2** 用户名和密码。两种方式都能部署在服务器上。首次启动后，账本绑定所选登录方式。
+2. **选择访问方式。** 向导只显示下表中对应的两个选项。使用自有域名时填写小写主机名，例如 `books.example.com`，不含协议、端口或路径。选 `localhost` 时向导自动设置域名，只需确认端口。
+3. **配置登录。** 使用 Access 时，按提示输入团队域名、应用 AUD 和允许登录的邮箱。选择 Tunnel 还需提供隧道令牌。使用用户名和密码时，设置用户名并输入两次 12 至 512 个字符的密码。密码和令牌均隐藏输入。
+4. **选择自动备份并确认启动。** 选 **1** 仅本地（默认）、**2** 增加 Cloudflare R2 或 **3** 增加 Amazon S3。核对地址和上传目标，输入 **y** 启动。 向导生成账本密钥，创建权限为 600 的 `slowbooks/.env`，构建并启动容器。启用异地备份时会另设独立密钥。立即单独离线备份 `.env`。**丢失密钥将无法恢复账本和快照。**
+5. **验证登录。** 向导检查未登录请求是否返回预期状态码（Access 为 403，用户名和密码为 401），并按需检查 Tunnel 连接或 Caddy 证书。请在实际使用的设备上打开给出的地址，登录后点击“导入 CSV”。
+
+| 登录方式 | 访问方式 | 域名 | 宿主机端口 |
+| --- | --- | --- | --- |
+| 1 · Cloudflare Access | 1 · Cloudflare Tunnel（默认） | 自有域名 | 无需开放入站端口 |
+| 1 · Cloudflare Access | 2 · Caddy 自动 HTTPS | 自有域名 | TCP 80、443 |
+| 2 · 用户名和密码 | 1 · Caddy 自动 HTTPS（默认） | 自有域名 | TCP 80、443 |
+| 2 · 用户名和密码 | 2 · 仅本机 HTTP | `localhost` | `127.0.0.1:3000`，端口可调整 |
+
+**重试安装**请在原来的父目录运行 `bash slowbooks/deploy.sh`。向导会复用已保存的配置和密钥。手动下载或从源码安装请参阅[高级部署](#高级部署)。
+
+### 一键升级
+
+在运行中的安装目录上一级执行下面的命令，也可以运行 `bash slowbooks/deploy.sh` 后选 **5**。
+
+```sh
+bash slowbooks/deploy.sh --upgrade
+```
+
+适用于使用向导安装、含 `release.txt` 的正式发行包。源码仓库和手工配置的目录保持原样。向导检查 [GitHub 最新正式版](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)，显示当前和目标版本，确认一次后执行升级。只接受版本号更高、登录方式和账本格式相同的发行包，不降级、不转换账本格式。
+
+请暂停记账，提前单独离线备份，确保父目录可写并有空间存放两套程序和一份完整账本。向导按发行清单核对 ZIP 的 SHA-256，保留当前镜像，构建成功后才停服。旧镜像校验停机后的账本，新镜像校验账本副本。原 Compose 项目、数据卷、`.env` 和隧道配置继续使用。启动后检查健康状态和访问入口。切换失败时会尝试用原卷重新启动旧版。
+
+请妥善保管提示中的私有目录 `.slowbooks-upgrade.*`。其中有旧安装目录 `previous/`、原配置和加密账本副本 `ledger.sqlite`。若自动回退失败，请先停止新版，保留两个目录和所有卷，再用旧目录和原配置重新构建启动。只有需要回退数据时才恢复账本副本。升级后请重新进入向导显示的安装路径执行管理命令。
+
+### 使用 Cloudflare Access 登录
+
+先在 Zero Trust 中为整个主机名创建 Self-hosted 应用，覆盖 `/api/*`，只允许自己的邮箱。启用边缘 HTTPS 重定向。准备团队地址（如 `https://myteam.cloudflareaccess.com`）、应用的 Application Audience (AUD) Tag 和邮箱。团队地址与访问域名分别填写。保留 RS256 签名。源站会[验证 Access JWT](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)，需要能连接团队的 JWKS 地址。
+
+两种入口选一种，向导会自动启动所选容器。域名、DNS 和 Access 策略由你在 Cloudflare 管理。
+
+- **Tunnel**。在 Cloudflare 创建或选择一个远程管理的隧道，把公开主机名设为填写的访问域名。服务类型选 HTTP，目标为 `127.0.0.1:3000`，保留原始 Host。在向导中只粘贴 [Tunnel Token](https://developers.cloudflare.com/tunnel/reference/run-parameters/)，输入时不会显示。向导将它保存在单独的 `.env.tunnel`，仅传给 cloudflared。不要粘贴整条安装命令。请单独保管这个文件，令牌泄露时在 Cloudflare 轮换并更新文件，再重建连接器。
+- **Caddy**。将 DNS 记录代理到服务器，Cloudflare SSL/TLS 选择完全（严格）。须允许证书机构经 HTTP 访问 `/.well-known/acme-challenge/*`。如果 Access、重定向或 WAF 拦截了验证，仅对该验证路径调整规则，保留账本页面和 API 的保护。无法满足此条件时请选择 Tunnel。
+
+### 使用用户名和密码登录
+
+使用 SlowBooks 自己的用户名和密码验证。选择自有域名时自动启动 Caddy。只有明确选择 `localhost` 才能用 HTTP，默认打开 `http://localhost:3000`。请使用实际选择的端口，不能将地址换成 IP，也不要将此端口转发到外网。`localhost.example.com` 仍然需要 HTTPS。
+
+向导通过标准输入生成带随机盐的 scrypt 密码哈希。域名登录自动启用 Secure Cookie。会话在内存中保留 12 小时，重启服务后需要重新登录。退出时同一浏览器的其他标签页也会清除账本。重置密码时重新生成哈希并重建容器，保留原账本密钥。
+
+### 证书与网络
+
+使用 Caddy 前，请确保域名解析到正确的服务器，检查 A 和 AAAA 记录、端口转发及防火墙。保持 TCP 80、443 空闲并允许外部访问。[Caddy 自动申请和续期证书](https://caddyserver.com/docs/automatic-https)，80 端口用于验证和跳转到 HTTPS。保留 `caddy_data` 和 `caddy_config` 卷。首次签发需要时间，失败时请检查 `docker compose -p slowbooks logs --tail=50 caddy`，向导不会降级到 HTTP。
+
+域名模式下代理和应用共用网络命名空间。代理只通过内部回环地址 `127.0.0.1:3000` 连接应用，宿主机不发布应用端口。源站核对域名、原始访问协议和请求来源。此方案仅适用于可信的同机部署，跨主机时须另外保护回源链路。Tunnel 连接就绪不代表域名路由及邮箱策略正确，务必实际登录确认。
+
+### 高级部署
+
+**手动下载。** 两种登录方式分别构建独立镜像，各自只包含所需的认证实现。Cloudflare Access 镜像不含密码登录页。更改已有账本的登录方式需要[离线迁移](#更改登录方式)，无法通过环境变量切换。
+
+- Cloudflare Access 使用 [slowbooks-0.1.0-cloudflare.zip](https://github.com/kexuejia911/slowbooks/releases/download/v0.1.0/slowbooks-0.1.0-cloudflare.zip)，构建 `slowbooks:cloudflare`。
+- 用户名和密码使用 [slowbooks-0.1.0-local.zip](https://github.com/kexuejia911/slowbooks/releases/download/v0.1.0/slowbooks-0.1.0-local.zip)，构建 `slowbooks:local`。
+
+将 ZIP 放在同一发行版本的 `install.sh` 旁，运行 `bash install.sh` 并选择对应登录方式，向导会优先校验并使用本地文件。也可以按 [SHA256SUMS](https://github.com/kexuejia911/slowbooks/releases/download/v0.1.0/SHA256SUMS) 校验后自行解压，在解压目录运行 `bash deploy.sh`，跳过登录方式选择。从源码安装时，在仓库根目录运行 `bash deploy.sh`，仍可选择登录方式。
+
+**手动配置。** 以下命令均在安装目录内运行。若已有数据卷但缺少密钥，先找回原 `.env`，切勿删除卷或生成新密钥。仅在首次手动配置时复制示例。两个 ZIP 都使用 `.env.example`，从源码使用用户名和密码时改用 `.env.local.example`。
 
 ```sh
 cp .env.example .env
 chmod 600 .env
+openssl rand -base64 32
+```
+
+将最后一行的结果填入 `LEDGER_ENCRYPTION_KEY`，与异地备份密钥、密码分开保管。设置 `SLOWBOOKS_DOMAIN`，按下表设置入口。macOS、Linux 和 WSL 使用冒号分隔 Compose 文件。从源码使用用户名和密码时，将第一段 `compose.yaml` 换成 `compose.local.yaml`。保留项目名 `slowbooks` 以复用卷。多个账本应使用不同项目名。
+
+| SLOWBOOKS_INGRESS | COMPOSE_FILE | 其他设置 |
+| --- | --- | --- |
+| `tunnel` | `compose.yaml:compose.tunnel.yaml` | 仅限 Cloudflare Access，另建权限 600 的 `.env.tunnel`，仅一行 `TUNNEL_TOKEN=你的令牌` |
+| `caddy` | `compose.yaml:compose.caddy.yaml` | 两种登录方式均可，填写自有域名 |
+| `localhost` | `compose.yaml:compose.localhost.yaml` | 仅限用户名和密码，域名为 `localhost`，`SLOWBOOKS_PORT` 在 1024 至 65535 之间 |
+
+使用 Access 时填写 `CF_TEAM_DOMAIN`、`CF_AUD`、`CF_EMAIL`。使用用户名和密码时填写 `LOCAL_USERNAME` 和 `LOCAL_PASSWORD_HASH`。可以在 Bash 或 Zsh 中用以下命令生成哈希，将输出的一整行填入配置。不要把明文密码放入命令行或文件。
+
+```sh
 printf 'Password: '
 read -rs slowbooks_password
 printf '\n'
-printf '%s' "$slowbooks_password" | docker run --rm -i -v "$PWD/editions/local:/cli:ro" node:24.24.0-alpine node /cli/password.ts
+printf '%s' "$slowbooks_password" | docker run --rm -i --network none node:24.24.0-alpine node --input-type=module-typescript -e "$(<editions/local/password.ts)"
 unset slowbooks_password
 ```
 
-在 .env 填写 `LEDGER_ENCRYPTION_KEY`、`LOCAL_USERNAME` 和 `LOCAL_PASSWORD_HASH`。HTTPS 反向代理环境保留 `COOKIE_SECURE=true`。仅在个人电脑通过 HTTP 回环访问时设为 `false`。执行 `docker compose -p slowbooks up -d --build`。本机访问 `http://127.0.0.1:3000`，远程访问请使用启用 HTTPS 的代理。会话 12 小时过期，重启会退出所有会话。重置密码时重新生成哈希并重建容器，保留原账本密钥。退出会通知同一浏览器、同一站点的其他标签页清除账本。切回页面、定时检查和导出前后都会验证会话，无法验证时需重新登录。
+```sh
+docker compose -p slowbooks up -d --build --wait
+docker compose -p slowbooks logs --tail=30 slowbooks
+```
 
 ### 不用 Docker
 
-发行 ZIP 需要 Node.js 24.24.0 或更高版本，直接设置 .env 后执行 `npm start`。默认监听 127.0.0.1:3000，账本在当前目录的 `data/slowbooks.sqlite`。可设置 `PORT`、`HOST`、`DATA_DIR`。本地版可将上面的密码管道改为 `node editions/local/password.ts`。ZIP 已包含运行依赖，无须运行 npm install。
+**支持 Node.js 24.x（至少 24.24.0）和 26.x（至少 26.15.1）的正式版。** 较早的 26.x 受 [JSON.parse 严重漏洞](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability)影响。两个 Docker 镜像都使用 `node:24.24.0-alpine`，首次构建需要联网从 Alpine 官方仓库安装安全更新。在主机直接运行服务、恢复快照或迁移账本前，请用 `node -v` 确认版本。旧版 Node.js 在写入失败后重新加载账本时可能崩溃，程序会在打开账本前检查版本。
+
+发行 ZIP 已包含依赖，配置好 `.env` 后执行 `npm start`。可用 `node editions/local/password.ts` 替换上面的密码管道中的 Docker 命令。应用监听 `127.0.0.1` 和 `SLOWBOOKS_PORT`（默认 3000），数据默认在 `data/slowbooks.sqlite`，可设置 `DATA_DIR`。域名模式需在同一主机自行运行所选代理，保留 Host，向源站传递真实的 `X-Forwarded-Proto: https`，不要对外发布源站端口。直接运行 Node 不会启动代理。
 
 ## 每月怎么用
 
@@ -146,11 +218,28 @@ unset slowbooks_password
 
 ## 备份与恢复
 
+### 向导恢复与服务器迁移
+
+在已有向导安装目录运行 `bash deploy.sh`。新服务器在空目录运行 `bash install.sh`，选择原账本的登录方式。请单独保管原 `.env`。向导可从指定文件读取密钥，也可以隐藏输入密钥。全新目录需要重新设置访问地址和登录信息。账本备份不含密码、隧道令牌和加密密钥。
+
+| 操作 | 步骤 |
+| --- | --- |
+| **2** · 从文件恢复 | 选 **1**，输入快照（`.sqlite`）或已下载的加密备份（`.enc`）路径，建议使用绝对路径。 |
+| **2** · 直接从云端恢复 | 选 **2** Cloudflare R2 或 **3** Amazon S3。确认沿用原配置，或填写桶、前缀、R2 账户和辖区或 S3 区域，以及读取凭据。按 UTC 日期选择备份，回车选最新一份，`n` 翻页。 |
+| **2** · 从本机自动快照恢复 | 检测到当前项目的快照卷时可选 **4**，再选 `latest.sqlite` 或指定日期。 |
+| **3** · 迁移服务器 | 在旧机确认停服并导出。通过安全通道将提示路径中的 `ledger.sqlite` 传到新机，旧机保持停机。在新机选 **3**，输入文件路径并提供原账本密钥。按需调整域名解析或 Tunnel。导出包含当前账本、凭证和操作历史，历次快照留在旧机。 |
+
+**云端读取权限。** 需要原 `LEDGER_ENCRYPTION_KEY` 和生成该副本时使用的 `BACKUP_ENCRYPTION_KEY`。R2 可用仅限目标桶的 [Object Read only](https://developers.cloudflare.com/r2/api/tokens/) 凭据。S3 需要桶的 [s3:ListBucket](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html) 和备份前缀下的 [s3:GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)。原凭据只能上传时，选 `n` 并单独填写读取凭据。向导按原前缀和登录方式列出备份，只下载所选对象，不保存手动输入的读取凭据。若选择期间对象已更新，请重新选择。
+
+**切换和回退。** 暂停记账，确认前先停掉其他服务器上的实例。向导先将备份恢复到新卷，校验通过后才停止本机原服务。原配置留在 `.env.previous.*`，新项目名写入 `.env` 的 `COMPOSE_PROJECT_NAME`。后续使用向导显示的管理命令，或确认 Docker 上下文一致后在安装目录运行 `docker compose`。下文手动示例中的项目名 `slowbooks` 和卷名前缀 `slowbooks_` 要按当前项目替换，服务名保持 `slowbooks`。
+
+先核对最近流水、对账余额和凭证，再恢复记账并重新配置异地上传。保留原密钥的离线副本。如需回退，先停新项目。同机恢复时把保存的原配置还原为 `.env` 并启动旧项目。跨机迁移时重新启动旧机并切回访问入口。两边新增的交易不会自动合并。
+
 ### 自动快照和恢复校验
 
-非空账本在启动时、每 30 秒检查到版本变化时、UTC 换日时及正常停服前自动备份。Compose 将快照放在独立卷 `slowbooks_snapshots`，容器路径为 `/app/backups`。直接运行 Node 时默认为 `DATA_DIR/backups`，可设置 `BACKUP_DIR`，请给每个账本使用单独的目录。目录应支持硬链接。保留最新通过校验的 `latest.sqlite` 和最近 30 个有备份日期的首份快照 `slowbooks-YYYY-MM-DD.sqlite`。启动、快照、恢复和离线迁移共用校验，检查加密认证、格式、登录模式、表和审计触发器、SQLite 完整性、外键、借贷、拆分金额和凭证 SHA-256，并从期初余额和流水复算各次月末对账。账本设置中可查看最近校验时间和版本。同一台机器的卷无法防范整机故障，可按下文启用加密异地备份。
+非空账本在启动时、每 30 秒检查到版本变化时、UTC 换日时及正常停服前自动备份。Compose 将快照放在独立卷 `slowbooks_snapshots`，容器路径为 `/app/backups`。直接运行 Node 时默认为 `DATA_DIR/backups`，可设置 `BACKUP_DIR`，请给每个账本使用单独的目录。目录应支持硬链接。保留最新通过校验的 `latest.sqlite` 和最近 30 个有备份日期的首份快照 `slowbooks-YYYY-MM-DD.sqlite`。启动、快照、恢复和离线迁移共用校验，检查加密认证、格式、登录方式、表和审计触发器、SQLite 完整性、外键、借贷、拆分金额和凭证 SHA-256，并从期初余额和流水复算各次月末对账。账本设置中可查看最近校验时间和版本。同一台机器的卷无法防范整机故障，可按下文启用加密异地备份。
 
-恢复前先在 .env 填入原 `LEDGER_ENCRYPTION_KEY`。用新项目名恢复时，先停止原服务。以下示例在默认版使用新数据卷，恢复脚本只创建新文件，再次验证快照并拒绝覆盖目标。要恢复特定日期可替换 `latest.sqlite`，本地版将最后的 `cloudflare` 改为 `local`，并按部署章节选本地 Compose 文件。
+恢复前先在 .env 填入原 `LEDGER_ENCRYPTION_KEY`。用新项目名恢复时，先停止原服务。以下示例使用 Cloudflare Access 和新数据卷，恢复脚本只创建新文件，再次验证快照并拒绝覆盖目标。要恢复特定日期可替换 `latest.sqlite`。如果使用用户名和密码登录，请把恢复命令末尾的 `cloudflare` 改为 `local`。安装向导已在 `.env` 中保存对应的 Compose 文件设置。
 
 ```sh
 docker compose -p slowbooks stop
@@ -162,7 +251,13 @@ docker compose -p restored up -d
 
 ### 可选的 AWS S3 或 Cloudflare R2 异地备份
 
-两种登录发行版都支持。默认 `BACKUP_REMOTE=off`，只做本地快照。启用后，服务器把已校验的本地加密快照用独立的异地密钥再次进行 AES-256-GCM 加密，再通过 HTTPS 上传。凭据、加密密钥和 .env 文件不会写入账本。备份设置与登录方式独立，改动后重建容器即可。
+**向导配置。** 首次安装时选择备份方式，已有安装在安装目录运行 `bash deploy.sh` 选 **4**。选 **1** 仅本地、**2** Cloudflare R2 或 **3** Amazon S3。填写私有桶名、账本专用前缀，以及 R2 账户 ID 和辖区或 S3 区域。按隐藏提示输入 Access Key ID 和 Secret Access Key，AWS 临时凭据还需 Session Token。确认目标路径后生效。首次上传已校验的快照时才实际验证写入权限，请在记账后查看“账本设置”。
+
+向导会生成独立的异地密钥，更换凭据或关闭上传时保留这把密钥。恢复后若新配置中没有异地密钥，可按提示输入原密钥继续使用。请单独离线备份两把密钥。选项 **4** 可更新凭据或关闭上传，已上传的对象会保留。原配置保存在私有文件 `.env.previous.*`。从备份恢复后先核对数据，再重新开启上传。
+
+#### 手动配置
+
+两种登录方式均支持异地备份。默认 `BACKUP_REMOTE=off`，只做本地快照。启用后，服务器把已校验的本地加密快照用独立的异地密钥再次进行 AES-256-GCM 加密，再通过 HTTPS 上传。凭据、加密密钥和 .env 文件不会写入账本。备份设置与登录方式独立，改动后重建容器即可。
 
 1. 在 AWS 或 Cloudflare 创建**私有桶**，每套独立部署使用不同的 `BACKUP_PREFIX`，避免同日副本相互覆盖。
 2. 运行一次 `openssl rand -base64 32`，把结果填入 `BACKUP_ENCRYPTION_KEY`。**单独离线保管这把密钥，丢失后无法恢复云端副本。** 它与存储桶访问密钥相互独立，轮换时保留旧的解密密钥。不要把任何密钥提交到 Git 或发送到聊天中。
@@ -178,20 +273,20 @@ BACKUP_ENCRYPTION_KEY=replace-with-generated-base64-key
 BACKUP_REGION=us-west-2
 ```
 
-- **AWS S3** 使用普通通用型桶，`BACKUP_REGION` 填桶所在区域。授权可限制为对 `arn:aws:s3:::my-private-bucket/slowbooks/my-llc/*` 执行 [s3:PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)。使用临时凭据时另填 `BACKUP_SESSION_TOKEN`，过期前需自行更新。程序不申请列举或删除权限。
+- **AWS S3** 使用普通通用型桶，`BACKUP_REGION` 填桶所在区域。授权可限制为对 `arn:aws:s3:::my-private-bucket/slowbooks/my-llc/*` 执行 [s3:PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)。使用临时凭据时另填 `BACKUP_SESSION_TOKEN`，过期前需自行更新。自动上传无需列举或删除权限。
 - **Cloudflare R2** 将 `BACKUP_REMOTE` 改为 `r2`，把 `BACKUP_REGION` 换为 `BACKUP_R2_ACCOUNT_ID` 并填入 32 位账户 ID。按 [Cloudflare 凭据说明](https://developers.cloudflare.com/r2/api/tokens/) 创建仅限目标桶的 Object Read & Write 凭据，填写其 Access Key ID 和 Secret Access Key。普通桶留空 `BACKUP_R2_JURISDICTION`，指定辖区的桶填写 `us`、`eu` 或 `fedramp`。程序自动选择 [R2 S3 端点及签名区域](https://developers.cloudflare.com/r2/api/s3/api/)。
 
 4. 运行 `docker compose -p slowbooks up -d --build --force-recreate`，直接运行 Node 时重启进程。创建账本后在“账本设置”查看本地校验及云端上传状态。建议首次启用后下载一份并试恢复。
 
 每次本地快照成功后排队上传，单次上传超时为 120 秒。每次都是单个 PUT 上传完整加密文件，备份目录需额外预留一份快照大小的临时空间。网络或授权错误不阻止本地记账，重试间隔从 1 分钟逐步增加到 1 小时。积压时合并为最新一份，重启后从当前账本重新生成快照。配置无效时仅保留本地备份，设置页会提示。
 
-云端路径为 `<前缀>/<登录版本>/YYYY-MM-DD.sqlite.enc`，日期使用 UTC。例如 `slowbooks/my-llc/cloudflare/2026-12-31.sqlite.enc`。同一天更新同一对象，跨天保留旧对象。程序不清理云端文件，建议在桶中配置生命周期规则，按需保留 30 天或更长，并留意历史版本和存储费用。
+云端路径为 `<前缀>/<登录方式>/YYYY-MM-DD.sqlite.enc`，日期使用 UTC。例如 `slowbooks/my-llc/cloudflare/2026-12-31.sqlite.enc`。同一天更新同一对象，跨天保留旧对象。程序不清理云端文件，建议在桶中配置生命周期规则，按需保留 30 天或更长，并留意历史版本和存储费用。
 
-#### 从加密副本恢复
+#### 手动从加密副本恢复
 
-用有读取权限的账户从存储控制台下载选定的对象，保留 `.enc` 后缀。在原登录版本的干净部署目录中配置好认证信息、原始 `LEDGER_ENCRYPTION_KEY` 和 `BACKUP_ENCRYPTION_KEY`，先保持 `BACKUP_REMOTE=off`，以免试恢复时覆盖当天的云端备份。恢复会检查加密认证标签、账本格式、登录版本和本地快照校验项，拒绝覆盖现有数据库。
+用有读取权限的账户从存储控制台下载选定的对象，保留 `.enc` 后缀。在与原登录方式匹配的全新部署目录中配置好认证信息、原始 `LEDGER_ENCRYPTION_KEY` 和 `BACKUP_ENCRYPTION_KEY`，先保持 `BACKUP_REMOTE=off`，以免试恢复时覆盖当天的云端备份。恢复会检查加密认证标签、账本格式、登录方式和本地快照校验项，拒绝覆盖现有数据库。
 
-直接运行 Node 时使用以下命令，示例中的 `cloudflare` 可改为 `local`。
+直接运行 Node 时使用以下命令，使用用户名和密码登录时，将下方 Node 和 Docker 示例里的 `cloudflare` 改为 `local`。
 
 ```sh
 mkdir -m 700 restored
@@ -224,7 +319,7 @@ docker compose -p slowbooks cp slowbooks:/app/data/. "$backup/"
 docker compose -p slowbooks start
 ```
 
-恢复时在相同发行版目录用新项目名创建空卷，复制完整备份，再启动。请先停止旧项目以释放同一端口。以下项目名须未使用过，且容器中的 node 用户 UID 为 1000。
+恢复时保留原登录方式，在安装目录中用新项目名创建空卷，复制完整备份，再启动。请先停止旧项目以释放同一端口。以下项目名须未使用过，且容器中的 node 用户 UID 为 1000。
 
 ```sh
 docker compose -p restored create --build
@@ -234,22 +329,22 @@ docker compose -p restored start
 
 非 Docker 部署请停服后备份整个 DATA_DIR。保留自己的 .env 到安全位置，切勿放入开源仓库。
 
-## 换登录版本
+## 更改登录方式
 
-使用单独下载的离线工具 `slowbooks-migrate-0.6.0.mjs`，源码中为 `tools/migrate.ts`。两个运行包均不含此工具。只对自己信任的账本执行。在原部署目录运行并保留原 `LEDGER_ENCRYPTION_KEY`。先完成备份，然后停掉原服务并保持停机，避免遗漏迁移期间的交易。
+使用单独下载的离线工具 `slowbooks-migrate-0.1.0.mjs`，源码中为 `tools/migrate.ts`。两个运行包均不含此工具。只对自己信任的账本执行。在原部署目录运行并保留原 `LEDGER_ENCRYPTION_KEY`。先完成备份，然后停掉原服务并保持停机，避免遗漏迁移期间的交易。
 
 ```sh
 mkdir -m 700 "$HOME/slowbooks-migrated"
-node slowbooks-migrate-0.6.0.mjs "$backup/slowbooks.sqlite" "$HOME/slowbooks-migrated/slowbooks.sqlite" local --offline
+node slowbooks-migrate-0.1.0.mjs "$backup/slowbooks.sqlite" "$HOME/slowbooks-migrated/slowbooks.sqlite" local --offline
 ```
 
 将 `local` 换成 `cloudflare` 即可反向迁移。工具只读打开输入，拒绝覆盖目标，检查 SQLite 完整性、外键和各业务表逐行一致性。登录凭据、会话不随账本迁移。
 
-在目标发行版目录配置新的 .env，沿用原账本密钥，设置 `backup="$HOME/slowbooks-migrated"`，按照上文恢复到一个全新项目；非 Docker 部署将 DATA_DIR 指向新目录。核对账户、利润和最近一次对账后再继续记账。回退时停止新版并用原版及原数据重新启动。回退不会同步新版新增的交易。
+解压与目标登录方式对应的 [ZIP](#高级部署)，在新目录中配置 `.env`，沿用原账本密钥，设置 `backup="$HOME/slowbooks-migrated"`，按照上文恢复到一个全新项目。非 Docker 部署将 `DATA_DIR` 指向新目录。核对账户、利润和最近一次对账后再继续记账。回退时停止新服务，用原配置及原数据重新启动原服务。迁移后新增的交易不会同步回原账本。
 
 ## 开发
 
-前端为 React + TypeScript，服务端、双版本认证、共享记账逻辑、测试与打包工具均采用 TypeScript 严格模式。Node.js 24.24.0 或更高版本直接运行服务端 .ts 文件，Vite 构建前端。单独运行类型检查可使用 `npm run typecheck`。
+前端为 React + TypeScript，服务端、两种登录方式、共享记账逻辑、测试与打包工具均采用 TypeScript 严格模式。使用上述受支持的 Node.js 版本直接运行服务端 .ts 文件，Vite 构建前端。单独运行类型检查可使用 `npm run typecheck`。
 
 ```sh
 npm ci
@@ -259,4 +354,6 @@ npm run build
 npm start
 ```
 
-本地登录源码版配对使用 `npm run build:local` 和 `npm run start:local`。两个构建会覆盖同一个 dist。设置 BROWSER_PATH 为 Chromium 或 Edge 可执行文件路径后运行 `npm run test:browser`。浏览器测试使用独立内存数据库。运行 `npm run release` 生成两份 ZIP、独立迁移工具及 SHA256SUMS。发布前可在 release/v0.6.0 下运行 `shasum -a 256 -c SHA256SUMS`。
+从源码运行用户名和密码登录时，配对使用 `npm run build:local` 和 `npm run start:local`。两个构建会覆盖同一个 dist。设置 BROWSER_PATH 为 Chromium 或 Edge 可执行文件路径后运行 `npm run test:browser`。浏览器测试使用独立内存数据库。
+
+运行 `npm run release` 生成统一安装脚本 `install.sh`、两份 ZIP、独立迁移工具及 SHA256SUMS。两个 ZIP 都包含 `deploy.sh` 和中英文 README。请将同一次构建的五个文件一起上传，安装脚本内含两个 ZIP 的校验值。发布前可在 release/v0.1.0 下运行 `shasum -a 256 -c SHA256SUMS`。

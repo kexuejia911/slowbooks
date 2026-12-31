@@ -1,0 +1,32 @@
+services:
+  slowbooks:
+    environment:
+      SLOWBOOKS_COMPOSE_INGRESS: caddy
+    # Caddy shares this network namespace. The app only listens on loopback.
+    ports:
+      - "80:80"
+      - "443:443"
+  caddy:
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
+    read_only: true
+    network_mode: service:slowbooks
+    depends_on:
+      slowbooks:
+        condition: service_healthy
+        restart: true
+    restart: unless-stopped
+    command: ["/usr/bin/caddy", "reverse-proxy", "--from", "https://${SLOWBOOKS_DOMAIN:?Set SLOWBOOKS_DOMAIN}", "--to", "http://127.0.0.1:3000"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+volumes:
+  caddy_data:
+  caddy_config:

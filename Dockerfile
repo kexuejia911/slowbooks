@@ -1,4 +1,7 @@
-FROM node:24.24.0-alpine AS build
+FROM node:24.24.0-alpine AS runtime
+RUN apk add --no-cache --upgrade 'busybox>=1.38.0-r13' 'musl>=1.2.6-r9' 'musl-utils>=1.2.6-r9'
+
+FROM runtime AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -12,9 +15,9 @@ RUN npm run build && npm prune --omit=dev
 FROM build AS web-local
 RUN npm run build:local
 
-FROM node:24.24.0-alpine AS base
+FROM runtime AS base
 WORKDIR /app
-ENV HOST=0.0.0.0 PORT=3000 NODE_ENV=production
+ENV SLOWBOOKS_CONTAINER=1 NODE_ENV=production
 COPY LICENSE NOTICE ./
 COPY server ./server
 COPY shared ./shared
@@ -24,6 +27,8 @@ EXPOSE 3000
 
 FROM base AS local
 COPY --from=web-local /app/node_modules/aws4fetch ./node_modules/aws4fetch
+COPY --from=web-local /app/node_modules/saxes ./node_modules/saxes
+COPY --from=web-local /app/node_modules/xmlchars ./node_modules/xmlchars
 COPY --from=web-local /app/node_modules/csv-parse ./node_modules/csv-parse
 COPY --from=web-local /app/dist ./dist
 COPY editions/local ./editions/local

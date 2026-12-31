@@ -1,11 +1,11 @@
 {
   "name": "slowbooks",
-  "version": "0.6.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
   "engines": {
-    "node": ">=24.24.0"
+    "node": "^24.24.0 || ^26.15.1"
   },
   "scripts": {
     "start": "node editions/cloudflare/start.ts",
@@ -20,7 +20,8 @@
   "dependencies": {
     "aws4fetch": "^1.0.20",
     "csv-parse": "^7.0.3",
-    "jose": "^6.3.1"
+    "jose": "^6.3.1",
+    "saxes": "^6.0.0"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.2",
