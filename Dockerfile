@@ -23,6 +23,7 @@ USER node
 EXPOSE 3000
 
 FROM base AS local
+COPY --from=web-local /app/node_modules/aws4fetch ./node_modules/aws4fetch
 COPY --from=web-local /app/node_modules/csv-parse ./node_modules/csv-parse
 COPY --from=web-local /app/dist ./dist
 COPY editions/local ./editions/local

@@ -5,6 +5,7 @@ services:
       context: .
       target: local
     restart: unless-stopped
+    stop_grace_period: 150s
     env_file: .env
     ports:
       - "127.0.0.1:3000:3000"

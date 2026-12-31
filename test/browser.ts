@@ -1,9 +1,11 @@
-import { readFileSync } from 'node:fs'
+import { remoteBackups } from '../server/remote.ts'
+import { snapshots } from '../server/backup.ts'
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { unzipSync } from 'fflate'
 import type { AddressInfo } from 'node:net'
 // npm run build:local && BROWSER_PATH=/path/to/chromium node test/browser.ts
 import { chromium } from 'playwright-core'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { strict as assert } from 'node:assert'
 import { join } from 'node:path'
@@ -13,6 +15,23 @@ import { openBook } from '../server/book.ts'
 import { app } from '../server/http.ts'
 const password = randomUUID()
 const book = openBook(':memory:', 'local')
+const snapshotDir = mkdtempSync(join(tmpdir(), 'slowbooks-browser-'))
+const remote = remoteBackups(
+  {
+    BACKUP_REMOTE: 'r2',
+    BACKUP_BUCKET: 'sample-bucket',
+    BACKUP_R2_ACCOUNT_ID: 'a'.repeat(32),
+    BACKUP_ACCESS_KEY_ID: 'example',
+    BACKUP_SECRET_ACCESS_KEY: 'example',
+    BACKUP_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+  },
+  'local',
+  async (request) => {
+    await request.arrayBuffer()
+    return new Response(null, { status: 200 })
+  },
+)!
+const backups = snapshots(book.db, 'local', snapshotDir, remote)
 const server = app(
   book,
   auth({
@@ -20,6 +39,7 @@ const server = app(
     LOCAL_PASSWORD_HASH: await passwordHash(password),
     COOKIE_SECURE: 'false',
   }),
+  backups,
 )
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
@@ -148,7 +168,10 @@ try {
   const archive = unzipSync(readFileSync(await (await withProof).path()))
   assert.ok(archive['Schedule-C-reference.csv'])
   assert.ok(Object.keys(archive).some((k) => k.startsWith('Receipts/')))
+  await backups.save()
+  await remote.finish()
   await btn('Book settings')
+  await page.getByText(/Cloudflare R2 · Encrypted snapshot uploaded/).waitFor()
   await page.getByText('View history').click()
   await page.locator('details.history details').first().locator('summary').click()
   await page.locator('details.history pre').first().waitFor()
@@ -173,6 +196,11 @@ try {
     await btn(tab)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, tab)
   }
+  await btn('菜单')
+  await btn('账本设置')
+  await page.getByText(/Cloudflare R2 · 已上传加密快照/).waitFor()
+  await shot('remote-mobile')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   assert.deepEqual(errors, [])
   console.log('Browser checks passed. Screenshots in', tmpdir())
 } catch (err) {
@@ -183,4 +211,5 @@ try {
   server.closeAllConnections()
   server.close()
   book.db.close()
+  rmSync(snapshotDir, { recursive: true, force: true })
 }

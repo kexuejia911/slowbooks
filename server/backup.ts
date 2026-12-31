@@ -12,6 +12,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { decryptSnapshot, type remoteBackups } from './remote.ts'
 import type { Mode } from '../shared/model.ts'
 
 export function verify(file: string, mode: Mode) {
@@ -45,10 +46,23 @@ export function verify(file: string, mode: Mode) {
 }
 
 // Restore into a clean location only. A stale WAL must never be replayed onto a copy.
-export function restore(input: string, output: string, mode: Mode) {
+function destination(output: string) {
   if (['', '-wal', '-shm', '-journal'].some((ext) => existsSync(output + ext)))
     throw Error('Destination already exists')
-  const temp = output + '.' + randomUUID()
+  return output + '.' + randomUUID()
+}
+export async function restoreEncrypted(input: string, output: string, mode: Mode, key?: string) {
+  const temp = destination(output)
+  try {
+    await decryptSnapshot(input, temp, key)
+    verify(temp, mode)
+    linkSync(temp, output)
+  } finally {
+    if (existsSync(temp)) unlinkSync(temp)
+  }
+}
+export function restore(input: string, output: string, mode: Mode) {
+  const temp = destination(output)
   copyFileSync(input, temp, constants.COPYFILE_EXCL)
   try {
     verify(temp, mode)
@@ -58,8 +72,13 @@ export function restore(input: string, output: string, mode: Mode) {
   }
 }
 
-export function snapshots(db: DatabaseSync, mode: Mode, dir: string) {
-  const status = { verified: '', revision: 0, failed: false }
+export function snapshots(
+  db: DatabaseSync,
+  mode: Mode,
+  dir: string,
+  remote?: ReturnType<typeof remoteBackups>,
+) {
+  const status = { verified: '', revision: 0, failed: false, remote: remote?.status }
   let active: Promise<void> | undefined
   async function write() {
     const temp = join(dir, '.pending-' + randomUUID())
@@ -83,6 +102,7 @@ export function snapshots(db: DatabaseSync, mode: Mode, dir: string) {
         .sort()
       for (const f of files.slice(0, -30)) unlinkSync(join(dir, f))
       Object.assign(status, { verified: date, revision, failed: false })
+      remote?.queue({ file: latest, revision, verified: date })
     } catch {
       status.failed = true
       console.error('Backup or verification failed')
@@ -106,6 +126,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const [input, output, mode] = process.argv.slice(2)
   if (!input || !output || !['cloudflare', 'local'].includes(mode))
     throw Error('Usage: node server/backup.ts snapshot.sqlite new.sqlite cloudflare|local')
-  restore(input, output, mode as Mode)
+  if (input.endsWith('.enc')) {
+    if (existsSync('.env')) process.loadEnvFile()
+    await restoreEncrypted(input, output, mode as Mode, process.env.BACKUP_ENCRYPTION_KEY)
+  } else restore(input, output, mode as Mode)
   console.log('Verified and restored into a new file.')
 }

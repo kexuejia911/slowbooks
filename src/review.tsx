@@ -1,3 +1,4 @@
+import type { RemoteStatus } from '../shared/model.ts'
 import { useEffect, useState } from 'react'
 import { review } from '../shared/review.ts'
 import { useApp, money, api } from './core'
@@ -146,7 +147,7 @@ export function YearEnd() {
 }
 
 export interface HistoryPage {
-  backup?: { verified: string; revision: number; failed: boolean }
+  backup?: { verified: string; revision: number; failed: boolean; remote?: RemoteStatus }
   rows: Array<{
     id: number
     revision: number
@@ -164,20 +165,36 @@ export function History() {
   const [error, setError] = useState(false)
   useEffect(() => {
     let active = true
-    api(('audit/' + pages.at(-1)) as `audit/${number}`)
-      .then((result) => {
-        if (active) setData(result)
-      })
-      .catch(() => {
-        if (active) setError(true)
-      })
+    let timer: number | undefined
+    const load = () =>
+      api(('audit/' + pages.at(-1)) as `audit/${number}`)
+        .then((result) => {
+          if (!active) return
+          setData(result)
+          const remote = result.backup?.remote
+          if (remote && ['uploading', 'waiting', 'failed'].includes(remote.state))
+            timer = window.setTimeout(load, remote.state === 'uploading' ? 3000 : 30000)
+        })
+        .catch(() => {
+          if (active) setError(true)
+        })
+    void load()
     return () => {
+      window.clearTimeout(timer)
       active = false
     }
   }, [pages])
   if (error) return <small>{t('读取记录失败', 'History unavailable')}</small>
   if (!data) return null
   const { backup, rows } = data
+  const remote = backup?.remote
+  const states: Record<RemoteStatus['state'], string> = {
+    configuration: t('异地备份配置有误，请检查服务器设置', 'Check remote backup configuration'),
+    waiting: t('等待本地快照', 'Waiting for a verified snapshot'),
+    uploading: t('正在上传加密快照', 'Uploading encrypted snapshot'),
+    failed: t('上传失败，将自动重试', 'Upload failed. Retrying automatically.'),
+    ok: t('已上传加密快照', 'Encrypted snapshot uploaded'),
+  }
   const labels: Record<string, string> = {
     accounts: '账户',
     config: '账本',
@@ -205,6 +222,19 @@ export function History() {
                 ' · #' +
                 backup.revision
               : t('等待自动备份', 'Automatic backup pending')}
+        </small>
+      )}
+      {remote && (
+        <small className={['configuration', 'failed'].includes(remote.state) ? 'danger' : ''}>
+          {remote.provider === 's3' ? 'AWS S3 · ' : remote.provider === 'r2' ? 'Cloudflare R2 · ' : ''}
+          {states[remote.state]}
+          {remote.uploaded && (
+            <>
+              <br />
+              {t('最近成功', 'Last success')} · {new Date(remote.uploaded).toLocaleString()} · #
+              {remote.revision}
+            </>
+          )}
         </small>
       )}
       <details className="history">

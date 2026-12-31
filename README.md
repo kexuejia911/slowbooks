@@ -19,7 +19,7 @@
 
 两个发行包只带各自的登录实现。没有运行时切换参数、注册或访客入口。首次启动会把发行版写入 SQLite，之后用另一版本打开同一账本会拒绝启动。管理员仍须保护数据卷、主机和环境配置。持有主机写权限的人可以直接修改数据文件。
 
-下载对应的 `slowbooks-0.3.0-cloudflare.zip` 或 `slowbooks-0.3.0-local.zip`，解压并进入其中的文件夹。两个 ZIP 均含预构建网页、运行依赖和独立 Compose 配置。下文使用固定项目名 `slowbooks`，这样以后换发行包目录也会使用相同的数据卷。不同账本须用不同项目名。
+下载对应的 `slowbooks-0.4.0-cloudflare.zip` 或 `slowbooks-0.4.0-local.zip`，解压并进入其中的文件夹。两个 ZIP 均含预构建网页、运行依赖和独立 Compose 配置。下文使用固定项目名 `slowbooks`，这样以后换发行包目录也会使用相同的数据卷。不同账本须用不同项目名。
 
 如果从源码安装，使用 `git clone https://github.com/kexuejia911/slowbooks.git` 并进入 `slowbooks`。默认版可直接按下面的步骤操作。本地版在源码目录中将命令里的 `.env.example` 换成 `.env.local.example`，将所有 `docker compose -p slowbooks` 换成 `docker compose -p slowbooks -f compose.local.yaml`。
 
@@ -109,13 +109,13 @@ unset slowbooks_password
 
 - 使用整数美分、单账本、单一美元币种，按流水日期统计。支持基于流水的复式记账和拆分，使用内置科目表。暂不支持任意多行凭证、工资、应收应付、自动报税或银行直连。
 - 按账户检查重复文件。优先使用稳定的交易编号，否则按日期、标准化描述、金额及同一文件内出现次数匹配。没有编号时，分散在两个文件的同日同额同描述交易可能无法区分，描述变更也会影响识别。请核对预览与余额，必要时手动补录。可以从“导入记录”整批撤销未锁定的流水。
-- 数据保存在服务器的 SQLite 文件中。原始 CSV 仅在解析期间使用，保存文件名、摘要值及交易字段。程序不会把流水提交给第三方分类服务。数据库和导出文件没有应用层加密，需限制访问并保护磁盘和备份。
+- 数据保存在服务器的 SQLite 文件中。原始 CSV 仅在解析期间使用，保存文件名、摘要值及交易字段。程序不会把流水提交给第三方分类服务。本地数据库、本地快照和会计导出文件没有应用层加密，需限制访问并保护磁盘和备份。
 
 ## 备份与恢复
 
 ### 自动快照和恢复校验
 
-非空账本在启动时、每 30 秒检查到版本变化时、UTC 换日时及正常停服前自动备份。Compose 将快照放在独立卷 `slowbooks_snapshots`，容器路径为 `/app/backups`。直接运行 Node 时默认为 `DATA_DIR/backups`，可设置 `BACKUP_DIR`，请给每个账本使用单独的目录。目录应支持硬链接。保留最新通过校验的 `latest.sqlite` 和最近 30 个有备份日期的首份快照 `slowbooks-YYYY-MM-DD.sqlite`。校验包括版本和登录模式、SQLite 完整性、外键、借贷及拆分金额、附件 SHA-256。账本设置中可查看最近校验时间和版本。请另存加密异地副本，同一台机器的卷无法防范整机故障。
+非空账本在启动时、每 30 秒检查到版本变化时、UTC 换日时及正常停服前自动备份。Compose 将快照放在独立卷 `slowbooks_snapshots`，容器路径为 `/app/backups`。直接运行 Node 时默认为 `DATA_DIR/backups`，可设置 `BACKUP_DIR`，请给每个账本使用单独的目录。目录应支持硬链接。保留最新通过校验的 `latest.sqlite` 和最近 30 个有备份日期的首份快照 `slowbooks-YYYY-MM-DD.sqlite`。校验包括版本和登录模式、SQLite 完整性、外键、借贷及拆分金额、附件 SHA-256。账本设置中可查看最近校验时间和版本。同一台机器的卷无法防范整机故障，可按下文启用加密异地备份。
 
 用新项目名恢复时，先停止原服务。以下示例在默认版使用新数据卷，恢复脚本只创建新文件，再次验证快照并拒绝覆盖目标。要恢复特定日期可替换 `latest.sqlite`，本地版将最后的 `cloudflare` 改为 `local`，并按部署章节选本地 Compose 文件。
 
@@ -126,6 +126,57 @@ docker compose -p restored up -d
 ```
 
 直接运行 Node 时可执行 `mkdir -m 700 restored`，再执行 `node server/backup.ts data/backups/latest.sqlite restored/slowbooks.sqlite cloudflare`。核对账户及报表后将 DATA_DIR 指向新目录。仅对自动快照使用该脚本，运行中的数据库可能还有未合并的 WAL 文件。
+
+### 可选的 AWS S3 或 Cloudflare R2 异地备份
+
+两种登录发行版都支持。默认 `BACKUP_REMOTE=off`，只做本地快照。启用后，服务器把已校验的快照连同账本内的凭证和操作历史一起用 AES-256-GCM 加密，再通过 HTTPS 上传。凭据、加密密钥和 .env 文件不会写入账本。备份设置与登录方式独立，改动后重建容器即可。
+
+1. 在 AWS 或 Cloudflare 创建**私有桶**，每套独立部署使用不同的 `BACKUP_PREFIX`，避免同日副本相互覆盖。
+2. 运行一次 `openssl rand -base64 32`，把结果填入 `BACKUP_ENCRYPTION_KEY`。**单独离线保管这把密钥，丢失后无法恢复云端副本。** 它与存储桶访问密钥相互独立，轮换时保留旧的解密密钥。不要把任何密钥提交到 Git 或发送到聊天中。
+3. 在服务器的 .env 中设置下列变量，替换示例值。两种存储服务选其一。
+
+```dotenv
+BACKUP_REMOTE=s3
+BACKUP_BUCKET=my-private-bucket
+BACKUP_PREFIX=slowbooks/my-llc
+BACKUP_ACCESS_KEY_ID=replace-me
+BACKUP_SECRET_ACCESS_KEY=replace-me
+BACKUP_ENCRYPTION_KEY=replace-with-generated-base64-key
+BACKUP_REGION=us-west-2
+```
+
+- **AWS S3** 使用普通通用型桶，`BACKUP_REGION` 填桶所在区域。授权可限制为对 `arn:aws:s3:::my-private-bucket/slowbooks/my-llc/*` 执行 [s3:PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)。使用临时凭据时另填 `BACKUP_SESSION_TOKEN`，过期前需自行更新。程序不申请列举或删除权限。
+- **Cloudflare R2** 将 `BACKUP_REMOTE` 改为 `r2`，把 `BACKUP_REGION` 换为 `BACKUP_R2_ACCOUNT_ID` 并填入 32 位账户 ID。按 [Cloudflare 凭据说明](https://developers.cloudflare.com/r2/api/tokens/) 创建仅限目标桶的 Object Read & Write 凭据，填写其 Access Key ID 和 Secret Access Key。普通桶留空 `BACKUP_R2_JURISDICTION`，指定辖区的桶填写 `us`、`eu` 或 `fedramp`。程序自动选择 [R2 S3 端点及签名区域](https://developers.cloudflare.com/r2/api/s3/api/)。
+
+4. 运行 `docker compose -p slowbooks up -d --build --force-recreate`，直接运行 Node 时重启进程。创建账本后在“账本设置”查看本地校验及云端上传状态。建议首次启用后下载一份并试恢复。
+
+每次本地快照成功后排队上传，单次上传超时为 120 秒。每次都是单个 PUT 上传完整加密文件，备份目录需额外预留一份快照大小的临时空间。网络或授权错误不阻止本地记账，重试间隔从 1 分钟逐步增加到 1 小时。积压时合并为最新一份，重启后从当前账本重新生成快照。配置无效时仅保留本地备份，设置页会提示。
+
+云端路径为 `<前缀>/<登录版本>/YYYY-MM-DD.sqlite.enc`，日期使用 UTC。例如 `slowbooks/my-llc/cloudflare/2026-12-31.sqlite.enc`。同一天更新同一对象，跨天保留旧对象。程序不清理云端文件，建议在桶中配置生命周期规则，按需保留 30 天或更长，并留意历史版本和存储费用。
+
+#### 从加密副本恢复
+
+用有读取权限的账户从存储控制台下载选定的对象，保留 `.enc` 后缀。在原登录版本的干净部署目录中配置好认证信息和原始 `BACKUP_ENCRYPTION_KEY`，先保持 `BACKUP_REMOTE=off`，以免试恢复时覆盖当天的云端备份。恢复会检查加密认证标签、账本格式、登录版本和本地快照校验项，拒绝覆盖现有数据库。
+
+直接运行 Node 时使用以下命令，示例中的 `cloudflare` 可改为 `local`。
+
+```sh
+mkdir -m 700 restored
+node server/backup.ts cloud-copy.sqlite.enc restored/slowbooks.sqlite cloudflare
+```
+
+Docker 部署可通过标准输入向临时容器传送文件。使用新的项目名创建空卷，启动前先停止占用同一端口的旧服务。
+
+```sh
+docker compose -p restored run --rm --no-deps --build -T slowbooks sh -ec '
+  umask 077
+  cat > /tmp/cloud.sqlite.enc
+  node server/backup.ts /tmp/cloud.sqlite.enc /app/data/slowbooks.sqlite cloudflare
+' < cloud-copy.sqlite.enc
+docker compose -p restored up -d
+```
+
+核对最新交易、月末余额和凭证后，再为正式部署启用异地备份。只保留一个生产实例写入同一前缀。
 
 ### 手工完整备份
 
@@ -152,11 +203,11 @@ docker compose -p restored start
 
 ## 换登录版本
 
-使用单独下载的离线工具 `slowbooks-migrate-0.3.0.mjs`，源码中为 `tools/migrate.ts`。两个运行包均不含此工具。只对自己信任的账本执行。先完成备份，然后停掉原服务并保持停机，避免遗漏迁移期间的交易。
+使用单独下载的离线工具 `slowbooks-migrate-0.4.0.mjs`，源码中为 `tools/migrate.ts`。两个运行包均不含此工具。只对自己信任的账本执行。先完成备份，然后停掉原服务并保持停机，避免遗漏迁移期间的交易。
 
 ```sh
 mkdir -m 700 "$HOME/slowbooks-migrated"
-node slowbooks-migrate-0.3.0.mjs "$backup/slowbooks.sqlite" "$HOME/slowbooks-migrated/slowbooks.sqlite" local --offline
+node slowbooks-migrate-0.4.0.mjs "$backup/slowbooks.sqlite" "$HOME/slowbooks-migrated/slowbooks.sqlite" local --offline
 ```
 
 将 `local` 换成 `cloudflare` 即可反向迁移。工具只读打开输入，拒绝覆盖目标，检查 SQLite 完整性、外键和各业务表逐行一致性。登录凭据、会话不随账本迁移。
@@ -174,4 +225,4 @@ npm run build
 npm start
 ```
 
-本地登录源码版配对使用 `npm run build:local` 和 `npm run start:local`。两个构建会覆盖同一个 dist。设置 BROWSER_PATH 为 Chromium 或 Edge 可执行文件路径后运行 `npm run test:browser`。浏览器测试使用独立内存数据库。运行 `npm run release` 生成两份 ZIP、独立迁移工具及 SHA256SUMS。发布前可在 release/v0.3.0 下运行 `shasum -a 256 -c SHA256SUMS`。
+本地登录源码版配对使用 `npm run build:local` 和 `npm run start:local`。两个构建会覆盖同一个 dist。设置 BROWSER_PATH 为 Chromium 或 Edge 可执行文件路径后运行 `npm run test:browser`。浏览器测试使用独立内存数据库。运行 `npm run release` 生成两份 ZIP、独立迁移工具及 SHA256SUMS。发布前可在 release/v0.4.0 下运行 `shasum -a 256 -c SHA256SUMS`。

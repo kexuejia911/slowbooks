@@ -120,3 +120,10 @@ export interface Actions {
 }
 export type Action = keyof Actions
 export type Requests = Actions & { preview: ImportData }
+
+export interface RemoteStatus {
+  provider: 's3' | 'r2' | null
+  state: 'waiting' | 'configuration' | 'uploading' | 'ok' | 'failed'
+  uploaded: string
+  revision: number
+}

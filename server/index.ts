@@ -2,6 +2,7 @@ import type { Identity } from './http.ts'
 import { mkdirSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+import { remoteBackups } from './remote.ts'
 import { snapshots } from './backup.ts'
 import { app } from './http.ts'
 import { openBook } from './book.ts'
@@ -14,10 +15,12 @@ export function start(auth: (env: NodeJS.ProcessEnv) => Identity) {
   const book = openBook(resolve(dir, 'slowbooks.sqlite'), identity.mode)
   const host = process.env.HOST || '127.0.0.1',
     port = Number(process.env.PORT || 3000)
+  const remote = remoteBackups(process.env, identity.mode)
   const backups = snapshots(
     book.db,
     identity.mode,
     resolve(process.env.BACKUP_DIR || resolve(dir, 'backups')),
+    remote,
   )
   const tick = () => {
     const rev = book.config().revision
@@ -27,6 +30,7 @@ export function start(auth: (env: NodeJS.ProcessEnv) => Identity) {
         backups.status.verified.slice(0, 10) !== new Date().toISOString().slice(0, 10))
     )
       return backups.save()
+    remote?.retry()
   }
   void tick()
   const timer = setInterval(tick, 30000)
@@ -40,6 +44,7 @@ export function start(auth: (env: NodeJS.ProcessEnv) => Identity) {
         await backups.finish()
         await tick()
         book.db.close()
+        await remote?.finish()
       }),
     )
 }

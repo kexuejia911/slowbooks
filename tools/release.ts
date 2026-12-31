@@ -30,6 +30,7 @@ for (const edition of ['local', 'cloudflare']) {
     'shared/model.ts',
     'shared/review.ts',
     'server/backup.ts',
+    'server/remote.ts',
     'shared/accounting.ts',
     'server/schema.ts',
     'server/http.ts',
@@ -41,7 +42,12 @@ for (const edition of ['local', 'cloudflare']) {
   ])
     add(path)
   if (!cf) add('editions/local/password.ts')
-  for (const root of ['dist', 'node_modules/csv-parse', ...(cf ? ['node_modules/jose'] : [])]) {
+  for (const root of [
+    'dist',
+    'node_modules/aws4fetch',
+    'node_modules/csv-parse',
+    ...(cf ? ['node_modules/jose'] : []),
+  ]) {
     for (const file of readdirSync(root, { recursive: true, withFileTypes: true }))
       if (file.isFile()) add(file.parentPath + '/' + file.name)
   }
