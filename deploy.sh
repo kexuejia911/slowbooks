@@ -95,8 +95,8 @@ if [[ -e .env || -L .env ]]; then
   case "$marker" in
     '# SlowBooks wizard: cloudflare') edition=cloudflare ;;
     '# SlowBooks wizard: local') edition=local ;;
-    *) fail '已有手工配置的 .env。已保留原文件，请按 README 的手动部署说明启动。' \
-      'Your custom .env is unchanged. Follow the manual setup instructions in README.en.md.' ;;
+    *) fail '已有手工配置的 .env。已保留原文件，请按 docs/deployment.md 的手动部署说明启动。' \
+      'Your custom .env is unchanged. Follow the manual setup instructions in docs/deployment.en.md.' ;;
   esac
   grep -Eq '^LEDGER_ENCRYPTION_KEY=[A-Za-z0-9+/]{43}=$' .env ||
     fail '原账本密钥缺失或格式不符。请从离线备份恢复原 .env，切勿生成新密钥。' \
@@ -318,8 +318,8 @@ else
     say "Caddy 将为 $site 自动申请和续期证书。请先配置 DNS 并开放 TCP 80、443，确保端口空闲。" \
       "Caddy will obtain and renew a certificate for $site. Set up DNS and make TCP 80 and 443 available and reachable."
     if [[ "$edition" == cloudflare ]]; then
-      say 'Cloudflare 请使用完全（严格）模式，开启边缘 HTTPS 重定向并允许 ACME 验证。详见 README。' \
-        'Use Full (strict) in Cloudflare, redirect to HTTPS at the edge and allow ACME validation. See README.en.md.'
+      say 'Cloudflare 请使用完全（严格）模式，开启边缘 HTTPS 重定向并允许 ACME 验证。详见 docs/deployment.md。' \
+        'Use Full (strict) in Cloudflare, redirect to HTTPS at the edge and allow ACME validation. See docs/deployment.en.md.'
     fi
   else
     fail '域名和入口配置不匹配。' 'Hostname and ingress do not match.'
