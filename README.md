@@ -8,7 +8,11 @@
 
 ## 部署
 
-首个 GitHub Release 前使用全新数据目录。当前数据结构不支持旧开发版账本。登录版本间的离线迁移工具仅支持同一账本格式。
+**0.6.0 使用格式 3，需要全新数据目录和备份目录。** 首个 GitHub Release 前不提供旧开发版升级。原来的数据卷、快照和密钥请单独保管，新版会拒绝打开旧账本。登录版本间的离线迁移工具仅支持同一账本格式。
+
+**最低运行版本为 Node.js 24.24.0。** 两个发行版的 Docker 镜像都使用 `node:24.24.0-alpine`。在主机直接运行服务、恢复快照或迁移账本前，请用 `node -v` 确认版本。旧版 Node.js 在写入失败后重新加载账本时可能崩溃，程序会在打开账本前检查版本。
+
+两个版本都必须设置 `LEDGER_ENCRYPTION_KEY`。首次部署时在可信终端运行一次 `openssl rand -base64 32`，将结果填入下文创建的 `.env`，并在数据卷之外单独离线保存。每次启动、恢复和登录版本迁移都要使用原密钥。**丢失后无法恢复账本或任何快照。** 不要覆盖现有密钥，不要复用登录密码、异地备份密钥或导出密码。
 
 ### 先选一个发行版
 
@@ -19,17 +23,18 @@
 
 两个发行包只带各自的登录实现。没有运行时切换参数、注册或访客入口。首次启动会把发行版写入 SQLite，之后用另一版本打开同一账本会拒绝启动。管理员仍须保护数据卷、主机和环境配置。持有主机写权限的人可以直接修改数据文件。
 
-下载对应的 `slowbooks-0.5.0-cloudflare.zip` 或 `slowbooks-0.5.0-local.zip`，解压并进入其中的文件夹。两个 ZIP 均含预构建网页、运行依赖和独立 Compose 配置。下文使用固定项目名 `slowbooks`，这样以后换发行包目录也会使用相同的数据卷。不同账本须用不同项目名。
+下载对应的 `slowbooks-0.6.0-cloudflare.zip` 或 `slowbooks-0.6.0-local.zip`，解压并进入其中的文件夹。两个 ZIP 均含预构建网页、运行依赖和独立 Compose 配置。下文使用固定项目名 `slowbooks`，这样以后换发行包目录也会使用相同的数据卷。不同账本须用不同项目名。
 
 如果从源码安装，使用 `git clone https://github.com/kexuejia911/slowbooks.git` 并进入 `slowbooks`。默认版可直接按下面的步骤操作。本地版在源码目录中将命令里的 `.env.example` 换成 `.env.local.example`，将所有 `docker compose -p slowbooks` 换成 `docker compose -p slowbooks -f compose.local.yaml`。
 
 ### Cloudflare Access 版
 
 1. 在 Cloudflare Zero Trust 创建一个 Self-hosted 应用，保护整个站点域名，包括 `/api/*`，仅允许自己的邮箱。使用 RS256。将 Cloudflare Tunnel 的源站指向宿主机的 `http://127.0.0.1:3000`，这里假设 cloudflared 运行在宿主机上。
-2. 运行 `cp .env.example .env` 和 `chmod 600 .env`。填入团队域名、应用的 Application Audience (AUD) Tag 和允许登录的邮箱。域名使用团队的 cloudflareaccess.com 地址。
+2. 运行 `cp .env.example .env` 和 `chmod 600 .env`。填入账本密钥、团队域名、应用的 Application Audience (AUD) Tag 和允许登录的邮箱。域名使用团队的 cloudflareaccess.com 地址。
 3. 启动服务，然后从 Access 保护的 HTTPS 域名打开。
 
 ```dotenv
+LEDGER_ENCRYPTION_KEY=replace-with-generated-base64-key
 CF_TEAM_DOMAIN=https://your-team.cloudflareaccess.com
 CF_AUD=replace-with-application-aud
 CF_EMAIL=owner@example.com
@@ -52,21 +57,21 @@ chmod 600 .env
 printf 'Password: '
 read -rs slowbooks_password
 printf '\n'
-printf '%s' "$slowbooks_password" | docker run --rm -i -v "$PWD/editions/local:/cli:ro" node:24-alpine node /cli/password.ts
+printf '%s' "$slowbooks_password" | docker run --rm -i -v "$PWD/editions/local:/cli:ro" node:24.24.0-alpine node /cli/password.ts
 unset slowbooks_password
 ```
 
-在 .env 填写 `LOCAL_USERNAME` 和 `LOCAL_PASSWORD_HASH`。HTTPS 反向代理环境保留 `COOKIE_SECURE=true`。仅在个人电脑通过 HTTP 回环访问时设为 `false`。执行 `docker compose -p slowbooks up -d --build`。本机访问 `http://127.0.0.1:3000`，远程访问请使用启用 HTTPS 的代理。会话 12 小时过期，重启会退出所有会话。重置密码时重新生成哈希并重建容器。
+在 .env 填写 `LEDGER_ENCRYPTION_KEY`、`LOCAL_USERNAME` 和 `LOCAL_PASSWORD_HASH`。HTTPS 反向代理环境保留 `COOKIE_SECURE=true`。仅在个人电脑通过 HTTP 回环访问时设为 `false`。执行 `docker compose -p slowbooks up -d --build`。本机访问 `http://127.0.0.1:3000`，远程访问请使用启用 HTTPS 的代理。会话 12 小时过期，重启会退出所有会话。重置密码时重新生成哈希并重建容器，保留原账本密钥。退出会通知同一浏览器、同一站点的其他标签页清除账本。切回页面、定时检查和导出前后都会验证会话，无法验证时需重新登录。
 
 ### 不用 Docker
 
-发行 ZIP 需要 Node.js 24.14+，直接设置 .env 后执行 `npm start`。默认监听 127.0.0.1:3000，账本在当前目录的 `data/slowbooks.sqlite`。可设置 `PORT`、`HOST`、`DATA_DIR`。本地版可将上面的密码管道改为 `node editions/local/password.ts`。ZIP 已包含运行依赖，无须运行 npm install。
+发行 ZIP 需要 Node.js 24.24.0 或更高版本，直接设置 .env 后执行 `npm start`。默认监听 127.0.0.1:3000，账本在当前目录的 `data/slowbooks.sqlite`。可设置 `PORT`、`HOST`、`DATA_DIR`。本地版可将上面的密码管道改为 `node editions/local/password.ts`。ZIP 已包含运行依赖，无须运行 npm install。
 
 ## 每月怎么用
 
 1. 空账本首次打开时展示只读示例。点击“导入 CSV”创建自己的公司与首个账户，示例流水不会写进真实账本。每个银行账户、每张信用卡各建一个账户。期初余额使用第一笔导入交易之前的余额，信用卡欠款填正数。期初日期留空时，有流水或对账后会自动采用两者中最早月份的月初，空账户暂用创建日。若从月中开始或有更早的期初余额，请明确填写日期。
 2. 选择目标账户并上传 CSV，最多 5 MB、10,000 笔。支持逗号、分号、制表符、UTF-8、带 BOM 的 UTF-16、GB18030 和 Windows-1252。常见银行格式会自动识别，详见[银行 CSV 格式](#银行-csv-格式)。通用示例见 `examples/bank.csv` 和 `examples/credit.csv`。
-3. 预览中检查日期、金额方向、分类及重复数。默认按美国月/日/年解析，年在前自动识别。消费须为负，还款进入信用卡为正。可选反向金额、借贷分列或按交易类型区分收支，在“调整列和编码”中手工选列。每个账户记住最近一次成功使用的表头和映射。系统依次尝试自定义规则、常见还款描述、文件中的中英文分类和商户匹配。错误记录会阻止整批入账。
+3. 预览中检查日期、金额方向、分类及重复数。默认按美国月/日/年解析，年在前自动识别。消费须为负，还款进入信用卡为正。可选反向金额、借贷分列或按交易类型区分收支，在“调整列和编码”中手工选列。无表头文件首行任一列含可识别日期时会保留首行，请确认预览包含第一笔交易。每个账户记住最近一次成功使用的表头和映射。系统依次尝试自定义规则、常见还款描述、文件中的中英文分类和商户匹配。错误记录会阻止整批入账。
 4. 点击待分类交易设置类别和备注，可保存描述关键词规则。已识别的分类也请复核。信用卡还款的银行和信用卡两侧都选“转账与信用卡还款”。退款选原支出类别以冲减费用。转账、业主资金、个人消费、资产与贷款本金、待分类均不计入经营损益。所有流水都参与余额计算。
 5. 在“月度对账”选择账户和自然月，输入月末账单余额。差额为零才能确认。确认锁定截至当月的金额、日期和期初余额，仍允许修正分类和备注。撤销时从最近一次开始。非月末结单的信用卡需另取自然月末余额。
 6. 在“财务报表”选择年份，查看“年末检查”，下载会计资料包。平时无需进入报表或操作借贷科目。
@@ -100,7 +105,7 @@ unset slowbooks_password
 ### 只在需要时处理的事项
 
 - **转账和还款**。已分类为转账的两笔记录，如果账户不同、金额相反、日期相差不超过 5 天且互为唯一候选，会自动显示对方编号。多笔同额时可在详情中手动配对。只有一侧时，先检查另一个账户是否已导入。系统不会根据同额把收入或费用改为转账。
-- **批量分类**。在交易明细中按账户、时间、关键词筛选，点击“批量分类”选择交易。全选最多处理当前筛选结果中的 10,000 笔，排除已拆分、已登记固定资产或年度关账的交易。分类规则仍可自动处理同类待分类交易和后续导入。
+- **批量分类**。在交易明细中按账户、时间、关键词筛选，点击“批量分类”选择交易。全选最多处理当前筛选结果中的 10,000 笔，排除已拆分、已登记固定资产或年度关账的交易。新增或修改规则仅重算由这条规则优先匹配的待分类交易，不重新应用内置商户猜测。
 - **净额与拆分**。例如平台仅打款 970 美元，请根据平台明细拆成销售 1000、手续费 -30。也可拆出贷款本金和利息。明细允许 2 到 20 行，末行可一键补齐差额，合计必须与原始流水一致。清算科目 1810 归零，原账户仍只有一笔。拆分行不能选待分类、转账或设备资产。仅凭银行净额无法反推平台扣费。
 - **凭证**。在交易详情中附加 PDF、PNG 或 JPEG，每次一份、每份最多 6 MiB，可以重复保存添加多份。文件保存在 SQLite，下载需登录。撤销导入和删除交易会一并删除关联文件和折旧计划。
 - **固定资产**。将整笔购置支出归入“设备及其他资产”。需要折旧时勾选登记，填入启用日期、1 到 600 个月的使用期和残值。按启用月开始计提整月直线折旧，计算到服务器 UTC 当日已到达的月末，按累计金额取整到分。报表按需生成借记 6800、贷记 1590 的非现金分录，不影响月末银行余额。当前只支持整笔购入和持有，未实现资产处置及税务折旧。
@@ -110,7 +115,9 @@ unset slowbooks_password
 
 “年末检查”列出待分类、未配对转账、未登记折旧的设备、缺少凭证的支出和未对账月份。年度结束且截至该年的待分类清空后，可选择关账。关账锁定本年及以前的流水、分类、备注、凭证、折旧计划、期初、对账和相关名称。其他检查项作为提醒。年末锁可从最近一次开始重开，月度对账锁仍保留。跨年转账在关账后才导入另一侧时，需重开后复核配对。导出无需先关账。
 
-默认 ZIP 有 9 份通用英文 CSV，包括流水、逐月损益、月末余额及对账状态、日记账、总账、试算平衡表、资产负债表、固定资产表、年末检查清单。可以单独勾选附上当年流水的原始凭证，文件名前缀为流水编号和凭证编号。浏览器在本机内存中打包，附件较多时注意可用内存。
+默认 ZIP 有 9 份通用英文 CSV，包括流水、逐月损益、月末余额及对账状态、日记账、总账、试算平衡表、资产负债表、固定资产表、年末检查清单。可以单独勾选附上当年流水的原始凭证，压缩包内凭证按流水和凭证编号命名，原文件名保留在加密的交易表内。浏览器在本机内存中打包，附件较多时注意可用内存。
+
+导出时设置至少 12 个字符的独立强密码并再次确认。每个文件的内容都使用 AES-256 ZIP 加密，目录中的文件名和大小仍可见。解压时使用支持 AES ZIP 的工具。密码仅在当前页面使用，请通过其他渠道单独交给会计。导出过程中会话失效或账本版本变化会中止下载。
 
 按需勾选 Schedule C 参考表后才会生成额外的分类对照表。所有年度均标明采用 [IRS 2026 Schedule C](https://www.irs.gov/pub/irs-pdf/f1040sc.pdf) 的参考行号。金额采用账面值，销售退款单列，餐费未计算扣除比例，折旧为账面折旧。请会计结合实际申报年度、企业税务身份和 [IRS 填表说明](https://www.irs.gov/instructions/i1040sc) 复核，不会自动判断是否适用、计算税额或提交申报。
 
@@ -134,16 +141,16 @@ unset slowbooks_password
 ### 数据口径与限制
 
 - 使用整数美分、单账本、单一美元币种，按流水日期统计。支持基于流水的复式记账和拆分，使用内置科目表。暂不支持任意多行凭证、工资、应收应付、自动报税或银行直连。
-- 按账户检查重复文件。优先使用稳定的交易编号，否则按日期、标准化描述、金额及同一文件内出现次数匹配。没有编号时，分散在两个文件的同日同额同描述交易可能无法区分，描述变更也会影响识别。请核对预览与余额，必要时手动补录。可以从“导入记录”整批撤销未锁定的流水。
-- 数据保存在服务器的 SQLite 文件中。原始 CSV 仅在解析期间使用，保存文件名、摘要值及交易字段。程序不会把流水提交给第三方分类服务。本地数据库、本地快照和会计导出文件没有应用层加密，需限制访问并保护磁盘和备份。
+- 同一文件的同一来源只能对应一个账本账户。有来源名称时还会按银行和来源名称检查跨文件的目标账户。优先保留交易编号完全一致的匹配，编号缺失时再按日期、标准化描述和金额逐笔匹配，每笔最多抵扣一次。只有一侧有编号时会列出需复核的行号。撤销早期批次后，可以用原映射重新导入重叠文件以补回缺少的流水。没有编号时，分散在两个文件的同日同额同描述交易可能无法区分，描述变更也会影响识别。请核对预览与余额，必要时手动补录。可以从“导入记录”整批撤销未锁定的流水。
+- 数据保存在服务器的 SQLite 文件中。原始 CSV 仅在解析期间使用，保存文件名、摘要值及交易字段。程序不会把流水提交给第三方分类服务。本地账本和自动快照使用 AES-256-GCM。磁盘上的 SQLite 容器保存加密后的完整账本，包含凭证与操作历史。服务在内存中运行 SQLite，每次写入都重新加密整个账本并通过磁盘事务提交。仅运行一个服务实例，数据目录需支持硬链接。账本越大，写入和校验越慢，内存峰值可达账本大小的数倍。大量凭证请先测试主机容量。加密无法防止持有服务器和密钥访问权限的人查看数据。
 
 ## 备份与恢复
 
 ### 自动快照和恢复校验
 
-非空账本在启动时、每 30 秒检查到版本变化时、UTC 换日时及正常停服前自动备份。Compose 将快照放在独立卷 `slowbooks_snapshots`，容器路径为 `/app/backups`。直接运行 Node 时默认为 `DATA_DIR/backups`，可设置 `BACKUP_DIR`，请给每个账本使用单独的目录。目录应支持硬链接。保留最新通过校验的 `latest.sqlite` 和最近 30 个有备份日期的首份快照 `slowbooks-YYYY-MM-DD.sqlite`。校验包括版本和登录模式、SQLite 完整性、外键、借贷及拆分金额、附件 SHA-256。账本设置中可查看最近校验时间和版本。同一台机器的卷无法防范整机故障，可按下文启用加密异地备份。
+非空账本在启动时、每 30 秒检查到版本变化时、UTC 换日时及正常停服前自动备份。Compose 将快照放在独立卷 `slowbooks_snapshots`，容器路径为 `/app/backups`。直接运行 Node 时默认为 `DATA_DIR/backups`，可设置 `BACKUP_DIR`，请给每个账本使用单独的目录。目录应支持硬链接。保留最新通过校验的 `latest.sqlite` 和最近 30 个有备份日期的首份快照 `slowbooks-YYYY-MM-DD.sqlite`。启动、快照、恢复和离线迁移共用校验，检查加密认证、格式、登录模式、表和审计触发器、SQLite 完整性、外键、借贷、拆分金额和凭证 SHA-256，并从期初余额和流水复算各次月末对账。账本设置中可查看最近校验时间和版本。同一台机器的卷无法防范整机故障，可按下文启用加密异地备份。
 
-用新项目名恢复时，先停止原服务。以下示例在默认版使用新数据卷，恢复脚本只创建新文件，再次验证快照并拒绝覆盖目标。要恢复特定日期可替换 `latest.sqlite`，本地版将最后的 `cloudflare` 改为 `local`，并按部署章节选本地 Compose 文件。
+恢复前先在 .env 填入原 `LEDGER_ENCRYPTION_KEY`。用新项目名恢复时，先停止原服务。以下示例在默认版使用新数据卷，恢复脚本只创建新文件，再次验证快照并拒绝覆盖目标。要恢复特定日期可替换 `latest.sqlite`，本地版将最后的 `cloudflare` 改为 `local`，并按部署章节选本地 Compose 文件。
 
 ```sh
 docker compose -p slowbooks stop
@@ -151,11 +158,11 @@ docker compose -p restored run --rm --no-deps --build -v slowbooks_snapshots:/so
 docker compose -p restored up -d
 ```
 
-直接运行 Node 时可执行 `mkdir -m 700 restored`，再执行 `node server/backup.ts data/backups/latest.sqlite restored/slowbooks.sqlite cloudflare`。核对账户及报表后将 DATA_DIR 指向新目录。仅对自动快照使用该脚本，运行中的数据库可能还有未合并的 WAL 文件。
+直接运行 Node 时可执行 `mkdir -m 700 restored`，再执行 `node server/backup.ts data/backups/latest.sqlite restored/slowbooks.sqlite cloudflare`。核对账户及报表后将 DATA_DIR 指向新目录。仅对自动快照使用该脚本，运行中的数据库可能处于写入事务内。
 
 ### 可选的 AWS S3 或 Cloudflare R2 异地备份
 
-两种登录发行版都支持。默认 `BACKUP_REMOTE=off`，只做本地快照。启用后，服务器把已校验的快照连同账本内的凭证和操作历史一起用 AES-256-GCM 加密，再通过 HTTPS 上传。凭据、加密密钥和 .env 文件不会写入账本。备份设置与登录方式独立，改动后重建容器即可。
+两种登录发行版都支持。默认 `BACKUP_REMOTE=off`，只做本地快照。启用后，服务器把已校验的本地加密快照用独立的异地密钥再次进行 AES-256-GCM 加密，再通过 HTTPS 上传。凭据、加密密钥和 .env 文件不会写入账本。备份设置与登录方式独立，改动后重建容器即可。
 
 1. 在 AWS 或 Cloudflare 创建**私有桶**，每套独立部署使用不同的 `BACKUP_PREFIX`，避免同日副本相互覆盖。
 2. 运行一次 `openssl rand -base64 32`，把结果填入 `BACKUP_ENCRYPTION_KEY`。**单独离线保管这把密钥，丢失后无法恢复云端副本。** 它与存储桶访问密钥相互独立，轮换时保留旧的解密密钥。不要把任何密钥提交到 Git 或发送到聊天中。
@@ -182,7 +189,7 @@ BACKUP_REGION=us-west-2
 
 #### 从加密副本恢复
 
-用有读取权限的账户从存储控制台下载选定的对象，保留 `.enc` 后缀。在原登录版本的干净部署目录中配置好认证信息和原始 `BACKUP_ENCRYPTION_KEY`，先保持 `BACKUP_REMOTE=off`，以免试恢复时覆盖当天的云端备份。恢复会检查加密认证标签、账本格式、登录版本和本地快照校验项，拒绝覆盖现有数据库。
+用有读取权限的账户从存储控制台下载选定的对象，保留 `.enc` 后缀。在原登录版本的干净部署目录中配置好认证信息、原始 `LEDGER_ENCRYPTION_KEY` 和 `BACKUP_ENCRYPTION_KEY`，先保持 `BACKUP_REMOTE=off`，以免试恢复时覆盖当天的云端备份。恢复会检查加密认证标签、账本格式、登录版本和本地快照校验项，拒绝覆盖现有数据库。
 
 直接运行 Node 时使用以下命令，示例中的 `cloudflare` 可改为 `local`。
 
@@ -221,7 +228,7 @@ docker compose -p slowbooks start
 
 ```sh
 docker compose -p restored create --build
-docker run --rm -v restored_ledger:/new -v "$backup:/backup:ro" node:24-alpine sh -ec 'test ! -e /new/slowbooks.sqlite && cp -R /backup/. /new/ && chown -R 1000:1000 /new'
+docker run --rm -v restored_ledger:/new -v "$backup:/backup:ro" node:24.24.0-alpine sh -ec 'test ! -e /new/slowbooks.sqlite && cp -R /backup/. /new/ && chown -R 1000:1000 /new'
 docker compose -p restored start
 ```
 
@@ -229,26 +236,27 @@ docker compose -p restored start
 
 ## 换登录版本
 
-使用单独下载的离线工具 `slowbooks-migrate-0.5.0.mjs`，源码中为 `tools/migrate.ts`。两个运行包均不含此工具。只对自己信任的账本执行。先完成备份，然后停掉原服务并保持停机，避免遗漏迁移期间的交易。
+使用单独下载的离线工具 `slowbooks-migrate-0.6.0.mjs`，源码中为 `tools/migrate.ts`。两个运行包均不含此工具。只对自己信任的账本执行。在原部署目录运行并保留原 `LEDGER_ENCRYPTION_KEY`。先完成备份，然后停掉原服务并保持停机，避免遗漏迁移期间的交易。
 
 ```sh
 mkdir -m 700 "$HOME/slowbooks-migrated"
-node slowbooks-migrate-0.5.0.mjs "$backup/slowbooks.sqlite" "$HOME/slowbooks-migrated/slowbooks.sqlite" local --offline
+node slowbooks-migrate-0.6.0.mjs "$backup/slowbooks.sqlite" "$HOME/slowbooks-migrated/slowbooks.sqlite" local --offline
 ```
 
 将 `local` 换成 `cloudflare` 即可反向迁移。工具只读打开输入，拒绝覆盖目标，检查 SQLite 完整性、外键和各业务表逐行一致性。登录凭据、会话不随账本迁移。
 
-在目标发行版目录配置新的 .env，设置 `backup="$HOME/slowbooks-migrated"`，按照上文恢复到一个全新项目；非 Docker 部署将 DATA_DIR 指向新目录。核对账户、利润和最近一次对账后再继续记账。回退时停止新版并用原版及原数据重新启动。回退不会同步新版新增的交易。
+在目标发行版目录配置新的 .env，沿用原账本密钥，设置 `backup="$HOME/slowbooks-migrated"`，按照上文恢复到一个全新项目；非 Docker 部署将 DATA_DIR 指向新目录。核对账户、利润和最近一次对账后再继续记账。回退时停止新版并用原版及原数据重新启动。回退不会同步新版新增的交易。
 
 ## 开发
 
-前端为 React + TypeScript，服务端、双版本认证、共享记账逻辑、测试与打包工具均采用 TypeScript 严格模式。Node.js 24.14+ 直接运行服务端 .ts 文件，Vite 构建前端。单独运行类型检查可使用 `npm run typecheck`。
+前端为 React + TypeScript，服务端、双版本认证、共享记账逻辑、测试与打包工具均采用 TypeScript 严格模式。Node.js 24.24.0 或更高版本直接运行服务端 .ts 文件，Vite 构建前端。单独运行类型检查可使用 `npm run typecheck`。
 
 ```sh
 npm ci
 npm test
 npm run build
+# 按部署章节配置 .env 中的账本密钥和对应的登录方式
 npm start
 ```
 
-本地登录源码版配对使用 `npm run build:local` 和 `npm run start:local`。两个构建会覆盖同一个 dist。设置 BROWSER_PATH 为 Chromium 或 Edge 可执行文件路径后运行 `npm run test:browser`。浏览器测试使用独立内存数据库。运行 `npm run release` 生成两份 ZIP、独立迁移工具及 SHA256SUMS。发布前可在 release/v0.5.0 下运行 `shasum -a 256 -c SHA256SUMS`。
+本地登录源码版配对使用 `npm run build:local` 和 `npm run start:local`。两个构建会覆盖同一个 dist。设置 BROWSER_PATH 为 Chromium 或 Edge 可执行文件路径后运行 `npm run test:browser`。浏览器测试使用独立内存数据库。运行 `npm run release` 生成两份 ZIP、独立迁移工具及 SHA256SUMS。发布前可在 release/v0.6.0 下运行 `shasum -a 256 -c SHA256SUMS`。

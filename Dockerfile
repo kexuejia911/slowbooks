@@ -1,4 +1,4 @@
-FROM node:24-alpine AS build
+FROM node:24.24.0-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -12,7 +12,7 @@ RUN npm run build && npm prune --omit=dev
 FROM build AS web-local
 RUN npm run build:local
 
-FROM node:24-alpine AS base
+FROM node:24.24.0-alpine AS base
 WORKDIR /app
 ENV HOST=0.0.0.0 PORT=3000 NODE_ENV=production
 COPY LICENSE NOTICE ./

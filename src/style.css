@@ -1555,3 +1555,8 @@ summary {
 .skipped summary {
   padding: 0;
 }
+
+/* Hide suspended pages (including modal dialogs) until the session is checked. */
+.checking-session body {
+  visibility: hidden;
+}

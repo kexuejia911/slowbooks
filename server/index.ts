@@ -12,14 +12,17 @@ export function start(auth: (env: NodeJS.ProcessEnv) => Identity) {
   const identity = auth(process.env)
   const dir = resolve(process.env.DATA_DIR || 'data')
   mkdirSync(dir, { recursive: true })
-  const book = openBook(resolve(dir, 'slowbooks.sqlite'), identity.mode)
+  const key = process.env.LEDGER_ENCRYPTION_KEY || ''
+  const file = resolve(dir, 'slowbooks.sqlite')
+  const book = openBook(file, identity.mode, key)
   const host = process.env.HOST || '127.0.0.1',
     port = Number(process.env.PORT || 3000)
   const remote = remoteBackups(process.env, identity.mode)
   const backups = snapshots(
-    book.db,
+    file,
     identity.mode,
     resolve(process.env.BACKUP_DIR || resolve(dir, 'backups')),
+    key,
     remote,
   )
   const tick = () => {

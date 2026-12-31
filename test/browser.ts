@@ -1,7 +1,7 @@
 import { remoteBackups } from '../server/remote.ts'
 import { snapshots } from '../server/backup.ts'
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
-import { unzipSync } from 'fflate'
+import { ZipReader, Uint8ArrayReader, Uint8ArrayWriter } from '@zip.js/zip.js/lib/zip-core-native.js'
 import type { AddressInfo } from 'node:net'
 // npm run build:local && BROWSER_PATH=/path/to/chromium node test/browser.ts
 import { chromium } from 'playwright-core'
@@ -31,7 +31,7 @@ const remote = remoteBackups(
     return new Response(null, { status: 200 })
   },
 )!
-const backups = snapshots(book.db, 'local', snapshotDir, remote)
+const backups = snapshots(book.db, 'local', snapshotDir, randomBytes(32).toString('base64'), remote)
 const server = app(
   book,
   auth({
@@ -46,7 +46,13 @@ await once(server, 'listening')
 let browser
 try {
   browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1030 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1030 } })
+  const page = await context.newPage()
+  const zipPassword = randomUUID()
+  let leaked = false
+  context.on('request', (r) => {
+    if (r.postData()?.includes(zipPassword)) leaked = true
+  })
   const errors: string[] = []
   page.on('pageerror', (e) => {
     errors.push(e.message)
@@ -54,6 +60,30 @@ try {
   })
   page.setDefaultTimeout(5500)
   const btn = (name: string) => page.getByRole('button', { name, exact: true }).first().click()
+  const exportArchive = async () => {
+    await btn('Export accountant ZIP')
+    await page.getByLabel('ZIP password').fill(zipPassword)
+    await page.getByLabel('Confirm password').fill(zipPassword)
+    const downloaded = page.waitForEvent('download')
+    await btn('Encrypt and download')
+    const file = await downloaded
+    assert.match(file.suggestedFilename(), /2026.zip/)
+    const bytes = readFileSync(await file.path())
+    assert.equal(bytes.includes('invoice.pdf'), false)
+    const reader = new ZipReader(new Uint8ArrayReader(bytes), { useWebWorkers: false })
+    const entries = await reader.getEntries()
+    const names = entries.map((e) => e.filename)
+    assert.ok(entries.every((e) => e.encrypted))
+    const tx = entries.find((e) => e.filename === 'Transactions.csv')
+    assert.ok(tx && !tx.directory)
+    const data = await tx.getData(new Uint8ArrayWriter(), {
+      password: zipPassword,
+      checkSignature: true,
+    })
+    assert.ok(Buffer.from(data).includes('Stripe Payout'))
+    await reader.close()
+    return names
+  }
   const shot = async (n: string) => {
     await page.evaluate(() => document.fonts.ready)
     await page.screenshot({
@@ -93,14 +123,21 @@ try {
   await page.locator('section button.primary').click()
   await page.getByText('Reopen', { exact: true }).waitFor()
   await btn('Reports')
-  const downloaded = page.waitForEvent('download')
-  await btn('Export accountant ZIP')
-  assert.match((await downloaded).suggestedFilename(), /2026.zip/)
+  const standard = await exportArchive()
+  assert.equal(standard.length, 9)
+  assert.ok(!standard.includes('Schedule-C-reference.csv'))
   await btn('Overview')
   await btn('Import CSV')
   await page.locator('input[type=file]').setInputFiles('examples/bank.csv')
   await page.getByText(/4 duplicates skipped/).waitFor()
   assert.equal(book.state().entries.length, 4)
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'unnumbered.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('Date,Description,Amount\n01/04/2026,GitHub,-32.00'),
+  })
+  await page.getByText('Matched by content #2', { exact: true }).waitFor()
+  assert.ok(await page.getByRole('button', { name: 'Confirm import (0)' }).isDisabled())
   assert.equal(book.state().checks.length, 1)
   assert.equal(book.state().rules.length, 1)
   await btn('New account')
@@ -163,11 +200,9 @@ try {
   await btn('Reports')
   await page.getByLabel('Include Schedule C reference').check()
   await page.getByLabel('Include receipts').check()
-  const withProof = page.waitForEvent('download')
-  await btn('Export accountant ZIP')
-  const archive = unzipSync(readFileSync(await (await withProof).path()))
-  assert.ok(archive['Schedule-C-reference.csv'])
-  assert.ok(Object.keys(archive).some((k) => k.startsWith('Receipts/')))
+  const archive = await exportArchive()
+  assert.ok(archive.includes('Schedule-C-reference.csv'))
+  assert.ok(archive.some((k) => k.startsWith('Receipts/')))
   await backups.save()
   await remote.finish()
   await btn('Book settings')
@@ -211,13 +246,11 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.locator('.lang').click()
   await btn('导入 CSV')
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({
-      name: 'sample.csv',
-      mimeType: 'text/csv',
-      buffer: Buffer.from('03/31/2026,-40.00,*,,Sample Store'),
-    })
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'sample.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('03/31/2026,-40.00,*,,Sample Store'),
+  })
   await page.getByText('Sample Store', { exact: true }).waitFor()
   await page.getByText('没有表头，首行作为交易保留').waitFor()
   await btn('关闭')
@@ -234,6 +267,54 @@ try {
   await page.getByText(/Cloudflare R2 · 已上传加密快照/).waitFor()
   await shot('remote-mobile')
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+  await btn('关闭')
+  await btn('导出会计资料包')
+  await page.getByLabel('压缩包密码').fill(zipPassword)
+  await page.getByLabel('确认密码').fill(randomUUID())
+  await btn('加密并下载')
+  await page.getByRole('alert').waitFor()
+  assert.ok(await page.getByRole('dialog').evaluate((d) => d.scrollWidth <= d.clientWidth))
+  assert.equal(leaked, false)
+  const other = await context.newPage()
+  other.setDefaultTimeout(5500)
+  await other.goto(page.url())
+  await other.locator('.bars').waitFor()
+  await other.getByRole('button', { name: '退出登录', exact: true }).click()
+  await other.locator('[name=username]').waitFor()
+  await page.bringToFront()
+  await page.getByRole('button', { name: '重新登录' }).waitFor()
+  assert.equal(await page.locator('.company,dialog,table,.export-options').count(), 0)
+  assert.ok(!(await page.locator('body').innerText()).includes('Sample LLC'))
+  await btn('重新登录')
+  await page.locator('[name=username]').waitFor()
+  // Expiration without a sign-out event must also stop a local-only export.
+  await page.locator('[name=username]').fill('demo')
+  await page.locator('[name=password]').fill(password)
+  await btn('登录')
+  await page.locator('.bars').waitFor()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await btn('财务报表')
+  await btn('导出会计资料包')
+  await page.getByLabel('压缩包密码').fill(zipPassword)
+  await page.getByLabel('确认密码').fill(zipPassword)
+  // A write from another client must invalidate this report before it can be exported.
+  book.execute('setup', { name: 'Updated sample', revision: book.state().revision })
+  await btn('加密并下载')
+  await page.getByText('账本已更新，请刷新页面后重试。', { exact: true }).waitFor()
+  await page.reload()
+  await page.locator('.bars').waitFor()
+  await btn('财务报表')
+  await btn('导出会计资料包')
+  await page.getByLabel('压缩包密码').fill(zipPassword)
+  await page.getByLabel('确认密码').fill(zipPassword)
+  await context.clearCookies()
+  let exported = false
+  page.on('download', () => {
+    exported = true
+  })
+  await btn('加密并下载')
+  await page.getByRole('button', { name: '重新登录' }).waitFor()
+  assert.equal(exported, false)
   assert.deepEqual(errors, [])
   console.log('Browser checks passed. Screenshots in', tmpdir())
 } catch (err) {

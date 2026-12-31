@@ -92,6 +92,7 @@ function configure(env: NodeJS.ProcessEnv, mode: Mode, send: Upload) {
     bucket.includes('..') ||
     prefix.length > 800 ||
     prefix.split('/').some((s) => !/^[-A-Za-z0-9_][-.A-Za-z0-9_]*$/.test(s)) ||
+    env.LEDGER_ENCRYPTION_KEY === env.BACKUP_ENCRYPTION_KEY ||
     !accessKeyId?.trim() ||
     !secretAccessKey?.trim()
   )

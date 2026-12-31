@@ -76,6 +76,8 @@ export function app(
         res.writeHead(200, { 'Content-Type': types[file.split('.').pop()!] })
         return res.end(data)
       }
+      if (path === '/api/session' && req.method === 'GET')
+        return json(200, { revision: book.config().revision })
       if (path === '/api/state' && req.method === 'GET')
         return json(200, { ...book.state(), mode: auth.mode })
       if (req.method === 'GET' && /^\/api\/receipt\/\d+$/.test(path)) {

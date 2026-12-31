@@ -347,8 +347,8 @@ export function Importer({ item }: { item?: Account }) {
             {result.routeConflict && (
               <div className="error">
                 {t(
-                  '该来源或目标账户已用于此文件的其他配对，请重新选择账户。',
-                  'This source or destination was already matched differently for this file. Check both accounts.',
+                  '该来源或文件已导入其他账户，或目标已用于此文件的其他来源。请核对账户。',
+                  'This source, file or destination conflicts with a previous import. Check both accounts.',
                 )}
               </div>
             )}
@@ -414,6 +414,14 @@ export function Importer({ item }: { item?: Account }) {
                     </div>
                   </details>
                 )}
+                {rows.some((r) => r.matchedByContent) && (
+                  <div className="warn">
+                    {t(
+                      '部分交易缺少编号。请核对标有“按内容匹配”的行，系统已按日期、描述和金额跳过这些行。如属新交易，请手动补录。',
+                      'Some IDs are missing. Review rows marked “Matched by content”. They were skipped based on date, description and amount. Enter distinct transactions manually.',
+                    )}
+                  </div>
+                )}
                 {result.incomplete && (
                   <div className="warn">
                     {t(
@@ -470,7 +478,11 @@ export function Importer({ item }: { item?: Account }) {
                               <td className={amountClass(r.amount)}>{money(r.amount, true)}</td>
                               <td>
                                 {r.duplicate ? (
-                                  t('已跳过', 'Skipped')
+                                  r.matchedByContent ? (
+                                    t('按内容匹配', 'Matched by content') + ' #' + r.line
+                                  ) : (
+                                    t('已跳过', 'Skipped')
+                                  )
                                 ) : (
                                   <CategorySelect
                                     value={overrides[r.line] || r.category}

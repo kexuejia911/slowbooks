@@ -12,6 +12,7 @@ import type {
 import type { LucideIcon } from 'lucide-react'
 import React, { createContext, useContext, useEffect, useRef } from 'react'
 import { X, ChevronDown, Landmark, CreditCard, Check } from 'lucide-react'
+import { endSession } from './session'
 import { categoryKeys } from '../shared/ledger.ts'
 
 export type Translate = (cn: string, en: string) => string
@@ -147,6 +148,12 @@ export async function api(action: string, data?: object) {
   ).catch(() => null)
   if (!r) throw Error('network')
   const result = await r.json().catch(() => ({ error: 'access' }))
+  if (
+    action !== 'state' &&
+    action !== 'login' &&
+    (r.status === 401 || r.status === 403 || result.error === 'access')
+  )
+    endSession()
   if (!r.ok || result.error) throw Error(result.error || 'network')
   return result
 }

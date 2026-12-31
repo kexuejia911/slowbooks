@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
+import { readVerified, verifyLedger } from '../server/schema.ts'
+import { ledgerKey, writeStorage, emptyDestination } from '../server/storage.ts'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { existsSync, mkdtempSync, linkSync, rmSync } from 'node:fs'
@@ -7,27 +9,19 @@ import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 // Offline only. This file must never be included in a server image.
-export function migrate(input: string, output: string, target: string) {
+export function migrate(input: string, output: string, target: string, encodedKey: string) {
   if (!['local', 'cloudflare'].includes(target)) throw Error('Choose local or cloudflare')
-  if (existsSync(output)) throw Error('Destination already exists')
+  emptyDestination(output)
+  const key = ledgerKey(encodedKey)
+  const original = target === 'local' ? 'cloudflare' : 'local'
   process.umask(0o077)
   const dir = mkdtempSync(join(dirname(resolve(output)), '.migration-'))
   const temp = join(dir, 'ledger.sqlite')
-  const source = new DatabaseSync(input, { readOnly: true })
-  let dest
+  let source: DatabaseSync | undefined, dest: DatabaseSync | undefined
   try {
-    if (source.prepare('PRAGMA user_version').get()?.user_version !== 2)
-      throw Error('Unsupported ledger format')
-    const original = source.prepare('SELECT mode FROM deployment WHERE id=1').get()?.mode
-    if (
-      typeof original !== 'string' ||
-      !['cloudflare', 'local'].includes(original) ||
-      original === target
-    )
-      throw Error('Unexpected source edition')
-    source.prepare('VACUUM INTO ?').run(temp)
-    dest = new DatabaseSync(temp)
-    dest.exec('PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE')
+    source = readVerified(input, key, original).db
+    dest = readVerified(input, key, original).db
+    dest.exec('BEGIN IMMEDIATE')
     const trigger = dest
       .prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='permanent_mode'")
       .get()
@@ -36,12 +30,11 @@ export function migrate(input: string, output: string, target: string) {
     dest.prepare('UPDATE deployment SET mode=? WHERE id=1').run(target)
     dest.exec(trigger.sql)
     dest.exec('COMMIT')
-    if (
-      dest.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok' ||
-      dest.prepare('PRAGMA foreign_key_check').all().length ||
-      dest.prepare('SELECT mode FROM deployment WHERE id=1').get()?.mode !== target
-    )
-      throw Error('Integrity check failed')
+    const next = target === 'local' ? 'local' : 'cloudflare'
+    verifyLedger(dest, next)
+    writeStorage(temp, key, dest)
+    dest.close()
+    dest = readVerified(temp, key, next).db
     for (const table of [
       'config',
       'accounts',
@@ -62,21 +55,21 @@ export function migrate(input: string, output: string, target: string) {
         if (!isDeepStrictEqual(row, copy.next().value)) throw Error('Verification failed: ' + table)
       if (!copy.next().done) throw Error('Row count mismatch')
     }
-    dest.close()
-    dest = null
+    emptyDestination(output)
     linkSync(temp, output)
   } finally {
-    if (dest) dest.close()
-    source.close()
+    dest?.close()
+    source?.close()
     rmSync(dir, { recursive: true, force: true })
   }
 }
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [from, to, mode, confirm] = process.argv.slice(2)
   if (!from || !to || confirm !== '--offline')
     throw Error(
       'Stop the server. Usage: node tools/migrate.ts source.sqlite new.sqlite cloudflare|local --offline',
     )
-  migrate(from, to, mode)
+  if (existsSync('.env')) process.loadEnvFile()
+  migrate(from, to, mode, process.env.LEDGER_ENCRYPTION_KEY || '')
   console.log('Verified. Original retained. Target edition:', mode)
 }

@@ -1,11 +1,13 @@
 import { restore, snapshots, verify } from '../server/backup.ts'
 import { financials } from '../shared/accounting.ts'
 import { DatabaseSync } from 'node:sqlite'
+import { randomBytes } from 'node:crypto'
+import { writeStorage, ledgerKey } from '../server/storage.ts'
 import type { TestContext } from 'node:test'
 import type { Requests, Actions, Category } from '../shared/model.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openBook } from '../server/book.ts'
@@ -13,10 +15,11 @@ import { cents, totals, balance } from '../shared/ledger.ts'
 import { migrate } from '../tools/migrate.ts'
 import { annualFiles } from '../src/reports.ts'
 import { parse } from 'csv-parse/sync'
+const key = randomBytes(32).toString('base64')
 const bank = readFileSync('examples/bank.csv', 'utf8')
 const card = readFileSync('examples/credit.csv', 'utf8')
 function setup(t: TestContext, path = ':memory:') {
-  const b = openBook(path, 'cloudflare')
+  const b = openBook(path, 'cloudflare', key)
   const run = <K extends keyof Requests>(action: K, params: Requests[K] & { revision?: number }) =>
     b.execute(action, { revision: b.state().revision, ...params })
   run('setup', { name: 'Example LLC' })
@@ -121,16 +124,16 @@ test('edition pinning and two-way offline migration preserve all rows and refuse
   const snapshot = b.state()
   assert.throws(() => b.db.exec("UPDATE deployment SET mode='local'"), /Immutable/)
   b.db.close()
-  assert.throws(() => openBook(src, 'local'), /does not match/)
-  migrate(src, dst, 'local')
-  assert.throws(() => migrate(src, dst, 'local'), /already exists/)
-  migrate(dst, back, 'cloudflare')
+  assert.throws(() => openBook(src, 'local', key), /does not match/)
+  migrate(src, dst, 'local', key)
+  assert.throws(() => migrate(src, dst, 'local', key), /already exists/)
+  migrate(dst, back, 'cloudflare', key)
   for (const [file, mode] of [
     [src, 'cloudflare'],
     [dst, 'local'],
     [back, 'cloudflare'],
   ] as const) {
-    const opened = openBook(file, mode)
+    const opened = openBook(file, mode, key)
     assert.deepEqual(opened.state(), snapshot)
     opened.db.close()
   }
@@ -269,8 +272,8 @@ test('unrecognized databases are rejected without creating tables or offering of
   db.exec('CREATE TABLE unrelated (id INTEGER PRIMARY KEY)')
   db.close()
   const before = readFileSync(path)
-  assert.throws(() => openBook(path, 'local'), /Unsupported ledger/)
-  assert.throws(() => migrate(path, join(dir, 'copy'), 'cloudflare'), /Unsupported ledger/)
+  assert.throws(() => openBook(path, 'local', key), /Unsupported ledger/)
+  assert.throws(() => migrate(path, join(dir, 'copy'), 'cloudflare', key), /Unsupported ledger/)
   assert.deepEqual(readFileSync(path), before)
 })
 
@@ -494,24 +497,26 @@ test('verified backups and edition migration preserve attachments, splits, closu
   }).entries[0]
   assert.throws(() => run('entry', { ...row, upload }), /receipt/)
   const s = run('closeYear', { year: '2023' })
-  const backup = snapshots(b.db, 'cloudflare', join(dir, 'backups'))
+  const backup = snapshots(b.db, 'cloudflare', join(dir, 'backups'), key)
   await backup.save()
   assert.equal(backup.status.revision, s.revision)
   assert.equal(backup.status.failed, false)
   b.db.close()
   const copy = join(dir, 'backups', 'latest.sqlite'),
     restored = join(dir, 'restored.sqlite')
-  assert.throws(() => restore(copy, restored, 'local'), /verification/)
-  restore(copy, restored, 'cloudflare')
-  assert.throws(() => restore(copy, restored, 'cloudflare'), /already exists/)
+  assert.throws(() => restore(copy, restored, 'local', key), /verification/)
+  restore(copy, restored, 'cloudflare', key)
+  assert.throws(() => restore(copy, restored, 'cloudflare', key), /already exists/)
   const migrated = join(dir, 'local.sqlite')
-  migrate(restored, migrated, 'local')
-  const local = openBook(migrated, 'local')
+  migrate(restored, migrated, 'local', key)
+  const local = openBook(migrated, 'local', key)
   assert.deepEqual(local.state(), s)
   assert.ok(local.db.prepare('SELECT * FROM audit').get())
   local.db.prepare('UPDATE receipts SET data=?').run(Buffer.from('wrong'))
+  const broken = join(dir, 'damaged.sqlite')
+  writeStorage(broken, ledgerKey(key), local.db)
   local.db.close()
-  assert.throws(() => verify(migrated, 'local'), /Receipt/)
+  assert.throws(() => verify(broken, 'local', key), /Receipt/)
 })
 
 test('reopening can match a late cross-year counterpart without rewriting an older lock', (t) => {
@@ -536,4 +541,220 @@ test('a first statement before the first import still includes the inferred open
   const s = run('reconcile', { account: 1, month: '2024-04', statement: 1000 })
   assert.equal(s.accounts[0].start, '2024-04-01')
   assert.equal(balance(s.accounts[0], s.entries, '2024-04').closing, s.checks[0].statement)
+})
+
+test('overlapping statements can replace exactly the rows removed by undo, even with identical rows', (t) => {
+  for (const ids of [false, true]) {
+    const { run, load } = setup(t)
+    const a =
+      'Date,Description,Amount' +
+      (ids ? ',Transaction ID' : '') +
+      '\n2025-01-01,Stripe payout,100' +
+      (ids ? ',one' : '')
+    const full =
+      a +
+      '\n2025-01-01,Stripe payout,100' +
+      (ids ? ',two' : '') +
+      '\n2025-01-02,Stripe payout,50' +
+      (ids ? ',three' : '')
+    load(a)
+    load(full)
+    run('undo', { id: 1 })
+    const preview = run('preview', { account: 1, csv: full })
+    assert.equal(preview.rows.filter((r) => !r.duplicate).length, 1)
+    assert.equal(financials(load(full), '2025').profit, 25000)
+    assert.throws(() => load(full), /duplicates/)
+    run('undo', { id: 2 })
+    assert.equal(load(full).entries.length, 3)
+  }
+})
+
+test('changing ID coverage matches old rows once, gives matching IDs priority and preserves new purchases', (t) => {
+  const plain = 'Date,Description,Amount\n2025-01-01,Stripe payout,100'
+  const numbered = 'Date,Description,Amount,Transaction ID\n2025-01-01,Stripe payout,100,id1'
+  for (const [first, second] of [
+    [plain, numbered],
+    [numbered, plain],
+  ]) {
+    const { load, run } = setup(t)
+    load(first)
+    assert.equal(run('preview', { account: 1, csv: second }).rows[0].duplicate, true)
+    assert.throws(() => load(second), /duplicates/)
+    assert.equal(
+      load(second + '\n2025-01-01,Stripe payout,100' + (second === plain ? '' : ',id2')).entries.length,
+      2,
+    )
+  }
+  const { load, run } = setup(t)
+  load(numbered)
+  const mixed = numbered.replace('id1', '') + '\n2025-01-01,Stripe payout,100,id1'
+  assert.deepEqual(
+    run('preview', { csv: mixed, account: 1 }).rows.map((r) => r.duplicate),
+    [false, true],
+  )
+  assert.equal(load(numbered.replace('id1', 'id2')).entries.length, 2)
+  assert.throws(() => load(numbered.replace('100', '110')), /badCsv/)
+})
+
+test('a named source cannot be posted to another destination even in a single-source export', (t) => {
+  const { load, run } = setup(t)
+  const csv =
+    'Date (UTC),Description,Amount,Status,Source Account,Transaction ID\n2025-01-01,Stripe payout,100,Sent,Example checking,T1'
+  load(csv)
+  for (const input of [csv, csv.replace('T1', 'T2')]) {
+    assert.equal(run('preview', { account: 2, csv: input }).routeConflict, true)
+    assert.throws(() => load(input, 2), /badCsv/)
+  }
+  run('undo', { id: 1 })
+  assert.equal(load(csv, 2).entries.length, 1)
+})
+
+test('saving an unrelated rule preserves pending choices, including matches of older rules', (t) => {
+  const { load, run } = setup(t)
+  run('rule', { keyword: 'vendor', category: 'ads' })
+  const posted = load('Date,Description,Amount\n2025-01-01,Adobe,-35\n2025-01-02,Vendor,-5')
+  const s = run('bulk', { ids: posted.entries.map((r) => r.id), category: 'pending' })
+  const updated = run('rule', { keyword: 'unrelated', category: 'rent' })
+  assert.deepEqual(updated.entries, s.entries)
+  assert.equal(financials(updated, '2025').profit, 0)
+  assert.throws(() => run('closeYear', { year: '2025' }), /pending/)
+  assert.equal(
+    run('rule', { keyword: 'adobe', category: 'software' }).entries.at(-1)?.category,
+    'software',
+  )
+})
+
+test('a failed save after restart restores the last commit and permits a retry', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'slowbooks-retry-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'book.sqlite')
+  setup(t, file).b.db.close()
+  const book = openBook(file, 'cloudflare', key)
+  const before = book.state()
+  const change = { name: 'Updated sample', revision: before.revision }
+  try {
+    t.mock.method(
+      book.db,
+      'serialize',
+      () => {
+        throw Error('Simulated save failure')
+      },
+      { times: 1 },
+    )
+    assert.throws(() => book.execute('setup', change), /Simulated save failure/)
+    assert.deepEqual(book.state(), before)
+    assert.equal(verify(file, 'cloudflare', key), before.revision)
+    assert.equal(book.execute('setup', change).revision, before.revision + 1)
+  } finally {
+    book.db.close()
+  }
+  assert.equal(verify(file, 'cloudflare', key), before.revision + 1)
+})
+
+test('encrypted ledger and snapshots reject missing keys, wrong keys, damaged storage and stale writers', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'slowbooks-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'book.sqlite')
+  assert.throws(() => openBook(file, 'cloudflare'), /LEDGER_ENCRYPTION_KEY/)
+  assert.equal(existsSync(file), false)
+  const { b, run } = setup(t, file)
+  const stale = openBook(file, 'cloudflare', key)
+  const s = run('entry', {
+    account: 1,
+    date: '2025-01-01',
+    category: 'fees',
+    amount: -500,
+    description: 'Private fictional shop',
+    note: '',
+    upload: {
+      name: 'private.pdf',
+      base64: Buffer.from('%PDF-1.4 private test receipt').toString('base64'),
+    },
+  })
+  assert.throws(() => stale.execute('setup', { name: 'Another', revision: s.revision - 1 }), /stale/)
+  assert.deepEqual(stale.state(), s)
+  stale.db.close()
+  const snapshotsDir = join(dir, 'snapshots')
+  const backup = snapshots(file, 'cloudflare', snapshotsDir, key)
+  await backup.save()
+  assert.equal(backup.status.failed, false)
+  b.db.close()
+  const wrong = randomBytes(32).toString('base64')
+  for (const path of [file, join(snapshotsDir, 'latest.sqlite')]) {
+    const data = readFileSync(path)
+    for (const text of ['Private fictional shop', 'private test receipt', 'Example LLC', 'private.pdf'])
+      assert.equal(data.includes(text), false)
+    assert.throws(() => openBook(path, 'cloudflare', wrong))
+    assert.deepEqual(readFileSync(path), data)
+    const opened = openBook(path, 'cloudflare', key)
+    assert.deepEqual(opened.state(), s)
+    opened.db.close()
+  }
+  const disk = new DatabaseSync(file)
+  disk.exec('UPDATE sealed SET tag=zeroblob(16)')
+  disk.close()
+  assert.throws(() => openBook(file, 'cloudflare', key))
+  await backup.save()
+  assert.equal(backup.status.failed, true)
+  assert.equal(verify(join(snapshotsDir, 'latest.sqlite'), 'cloudflare', key), s.revision)
+  assert.throws(() => restore(file, join(dir, 'copy'), 'cloudflare', key))
+  assert.equal(existsSync(join(dir, 'copy')), false)
+})
+
+for (const [name, change] of [
+  ['missing audit trigger', 'DROP TRIGGER log_journal_INSERT'],
+  [
+    'modified trigger',
+    'DROP TRIGGER log_journal_INSERT; CREATE TRIGGER log_journal_INSERT AFTER INSERT ON journal BEGIN SELECT 1; END',
+  ],
+  ['outdated format', 'PRAGMA user_version=2'],
+  ['inconsistent statement', 'UPDATE reconciled SET statement=statement+1'],
+  ['corrupt receipt', "UPDATE receipts SET data=x'00'"],
+] as const)
+  test('all verification paths reject ' + name, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'slowbooks-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const { b, run } = setup(t)
+    run('entry', {
+      account: 2,
+      date: '2024-02-01',
+      amount: -200,
+      description: 'Sample',
+      note: '',
+      category: 'fees',
+      upload: { name: 'test.pdf', base64: Buffer.from('%PDF-test').toString('base64') },
+    })
+    run('reconcile', { account: 2, month: '2024-03', statement: 50200 })
+    run('closeYear', { year: '2024' })
+    const backup = snapshots(b.db, 'cloudflare', dir, key)
+    await backup.save()
+    assert.equal(backup.status.failed, false)
+    const previous = readFileSync(join(dir, 'latest.sqlite'))
+    b.db.exec(change)
+    await backup.save()
+    assert.equal(backup.status.failed, true)
+    assert.deepEqual(readFileSync(join(dir, 'latest.sqlite')), previous)
+    const file = join(dir, 'broken.sqlite'),
+      out = join(dir, 'output.sqlite')
+    writeStorage(file, ledgerKey(key), b.db)
+    const bytes = readFileSync(file)
+    assert.throws(() => openBook(file, 'cloudflare', key))
+    assert.throws(() => verify(file, 'cloudflare', key))
+    assert.throws(() => restore(file, out, 'cloudflare', key))
+    assert.throws(() => migrate(file, out, 'local', key))
+    assert.deepEqual(readFileSync(file), bytes)
+    assert.equal(existsSync(out), false)
+  })
+
+test('offline tools refuse stale SQLite sidecars at the destination', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'slowbooks-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const src = join(dir, 'src.sqlite'),
+    dst = join(dir, 'dst.sqlite')
+  const { b } = setup(t, src)
+  b.db.close()
+  writeFileSync(dst + '-wal', 'fictional')
+  assert.throws(() => migrate(src, dst, 'local', key), /already exists/)
+  assert.throws(() => restore(src, dst, 'cloudflare', key), /already exists/)
+  assert.equal(existsSync(dst), false)
 })

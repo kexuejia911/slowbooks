@@ -30,6 +30,7 @@ import { Imports, Importer } from './import'
 import { Accounts, AccountForm, Reconcile, Rules, Setup } from './books'
 import { Reports } from './statements'
 import { example } from './example'
+import { endSession, watchSession, sessionSignal } from './session'
 import './style.css'
 const Login = import.meta.env.MODE === 'localpass' ? React.lazy(() => import('./local')) : null
 const screens = {
@@ -85,6 +86,18 @@ function App() {
       })
       .catch((err) => setIssue(errorCode(err)))
   }, [])
+  const [locked, setLocked] = useState(false)
+  const signedIn = !!real
+  useEffect(() => {
+    if (!signedIn) return
+    return watchSession(() => {
+      setLocked(true)
+      setReal(null)
+      setModal(null)
+      setNav({ page: 'dashboard', filters: {} })
+      setMessage(null)
+    })
+  }, [signedIn])
   const demo = !!real && !real.name && !real.accounts.length
   const book = demo ? preview : real!
   function go(page: Page, filters: Filters = {}) {
@@ -123,6 +136,7 @@ function App() {
     setBusy(true)
     try {
       const result = await api(action, { ...data, revision: real.revision })
+      if (sessionSignal.aborted) return
       setReal({ ...result, mode: real.mode })
       setModal(next ? next(result) : null)
       if (demo) {
@@ -137,6 +151,21 @@ function App() {
       setBusy(false)
     }
   }
+  if (locked)
+    return (
+      <div className="signin">
+        <Logo />
+        <p>
+          {t(
+            '会话已结束或无法验证，请重新登录。',
+            'Session ended or could not be verified. Sign in again.',
+          )}
+        </p>
+        <button className="primary" onClick={() => location.reload()}>
+          {t('重新登录', 'Sign in again')}
+        </button>
+      </div>
+    )
   if (!real)
     return (
       <>
@@ -263,9 +292,18 @@ function App() {
             <button
               onClick={async () => {
                 if (import.meta.env.MODE === 'localpass') {
-                  await api('logout', {})
+                  try {
+                    await api('logout', {})
+                  } catch (err) {
+                    fail(errorCode(err))
+                    return
+                  }
+                  endSession(true)
                   location.reload()
-                } else location.assign('/cdn-cgi/access/logout')
+                } else {
+                  endSession(true)
+                  location.assign('/cdn-cgi/access/logout')
+                }
               }}
             >
               <LogOut size={17} />

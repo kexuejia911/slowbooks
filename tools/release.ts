@@ -1,10 +1,12 @@
-import { stripTypeScriptTypes } from 'node:module'
+import { minimumNode } from '../server/runtime.ts'
+import { build } from 'vite'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { strToU8, zipSync } from 'fflate'
 const read = (path: string) => new Uint8Array(readFileSync(path))
-const { version, license } = JSON.parse(readFileSync('package.json', 'utf8'))
+const { version, license, engines } = JSON.parse(readFileSync('package.json', 'utf8'))
+if (engines.node !== '>=' + minimumNode) throw Error('Node.js version mismatch in package.json')
 const dir = 'release/v' + version + '/'
 mkdirSync(dir, { recursive: true })
 const checks: string[] = []
@@ -34,6 +36,8 @@ for (const edition of ['local', 'cloudflare']) {
     'server/remote.ts',
     'shared/accounting.ts',
     'server/schema.ts',
+    'server/runtime.ts',
+    'server/storage.ts',
     'server/http.ts',
     'server/index.ts',
     'server/import.ts',
@@ -59,6 +63,7 @@ for (const edition of ['local', 'cloudflare']) {
     'scheduler',
     'lucide-react',
     'fflate',
+    '@zip.js/zip.js',
     '@fontsource-variable/inter',
   ]) {
     files['licenses/' + pkg.replace('/', '-') + '.txt'] = read('node_modules/' + pkg + '/LICENSE')
@@ -71,6 +76,7 @@ for (const edition of ['local', 'cloudflare']) {
       name: 'slowbooks-' + edition,
       version,
       license,
+      engines,
       type: 'module',
       scripts: { start: 'node editions/' + edition + '/start.ts' },
     }),
@@ -81,7 +87,7 @@ for (const edition of ['local', 'cloudflare']) {
   files['.dockerignore'] = strToU8(
     '*\n!dist/\n!editions/\n!server/\n!shared/\n!node_modules/\n!package.json\n!LICENSE\n!NOTICE\n!licenses/\n',
   )
-  files['Dockerfile'] = strToU8(`FROM node:24-alpine
+  files['Dockerfile'] = strToU8(`FROM node:${minimumNode}-alpine
 WORKDIR /app
 ENV HOST=0.0.0.0 PORT=3000 NODE_ENV=production
 COPY package.json LICENSE NOTICE ./
@@ -100,7 +106,14 @@ CMD ["node","editions/${edition}/start.ts"]
   output(root + '.zip', zipSync({ [root]: files }))
 }
 // The standalone migration tool ships separately from the ZIP archives.
-const migration = stripTypeScriptTypes(readFileSync('tools/migrate.ts', 'utf8'))
+const bundle = await build({
+  configFile: false,
+  publicDir: false,
+  build: { ssr: 'tools/migrate.ts', target: 'node24', write: false, minify: false },
+})
+if (!('output' in bundle) || bundle.output.length !== 1 || bundle.output[0].type !== 'chunk')
+  throw Error('Expected a standalone migration module')
+const migration = bundle.output[0].code
 const notice = readFileSync('NOTICE', 'utf8')
 const terms = readFileSync('LICENSE', 'utf8')
 output('slowbooks-migrate-' + version + '.mjs', strToU8(migration + '\n/*\n' + notice + terms + '*/\n'))

@@ -261,3 +261,24 @@ test('generic files preserve manual mapping, row numbers and atomic errors', () 
   assert.equal(raw.headerless, true)
   assert.throws(() => read('01/01/26,A,1\nDate,Description,Amount\n01/02/26,B,2'), /badCsv/)
 })
+
+test('headerless statements keep line one with a non-leading date, including a single transaction', () => {
+  const first = 'D1,2025-01-01,Stripe payout,100.00'
+  for (const csv of [first, first + '\nD2,2025-01-02,Stripe payout,10.00']) {
+    const p = read(csv)
+    assert.equal(p.headerless, true)
+    const mapped = preview(
+      csv,
+      { mapping: null, schema: null },
+      { ...p.mapping, id: 0, date: 1, description: 2, amount: 3 },
+      [],
+      [],
+      '',
+    )
+    assert.equal(mapped.rows[0].line, 1)
+    assert.equal(
+      mapped.rows.reduce((sum, row) => sum + row.amount, 0),
+      csv === first ? 10000 : 11000,
+    )
+  }
+})

@@ -1,5 +1,5 @@
 import { backup, DatabaseSync } from 'node:sqlite'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import {
   mkdirSync,
   existsSync,
@@ -15,67 +15,53 @@ import { pathToFileURL } from 'node:url'
 import { decryptSnapshot, type remoteBackups } from './remote.ts'
 import type { Mode } from '../shared/model.ts'
 
-export function verify(file: string, mode: Mode) {
-  const copy = new DatabaseSync(file, { readOnly: true })
-  try {
-    if (
-      !['local', 'cloudflare'].includes(mode) ||
-      copy.prepare('PRAGMA user_version').get()?.user_version !== 2 ||
-      copy.prepare('SELECT mode FROM deployment WHERE id=1').get()?.mode !== mode ||
-      copy.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok' ||
-      copy.prepare('PRAGMA foreign_key_check').get() ||
-      copy.prepare('SELECT id FROM journal_lines GROUP BY id HAVING sum(debit)<>sum(credit)').get() ||
-      copy
-        .prepare(
-          "SELECT id FROM journal WHERE category='split' AND amount IS NOT (SELECT sum(json_extract(value,'$.amount')) FROM json_each(parts))",
-        )
-        .get()
-    )
-      throw Error('Ledger verification failed')
-    for (const file of copy.prepare('SELECT data,digest FROM receipts').iterate()) {
-      if (
-        !(file.data instanceof Uint8Array) ||
-        createHash('sha256').update(file.data).digest('hex') !== file.digest
-      )
-        throw Error('Receipt verification failed')
-    }
-    return Number(copy.prepare('SELECT revision FROM config WHERE id=1').get()!.revision)
-  } finally {
-    copy.close()
-  }
+import { emptyDestination, ledgerKey, writeStorage } from './storage.ts'
+import { readVerified } from './schema.ts'
+
+export function verify(file: string, mode: Mode, encodedKey: string) {
+  const { db, revision } = readVerified(file, ledgerKey(encodedKey), mode)
+  db.close()
+  return revision
 }
 
-// Restore into a clean location only. A stale WAL must never be replayed onto a copy.
 function destination(output: string) {
-  if (['', '-wal', '-shm', '-journal'].some((ext) => existsSync(output + ext)))
-    throw Error('Destination already exists')
+  emptyDestination(output)
   return output + '.' + randomUUID()
 }
-export async function restoreEncrypted(input: string, output: string, mode: Mode, key?: string) {
+export async function restoreEncrypted(
+  input: string,
+  output: string,
+  mode: Mode,
+  encodedKey: string,
+  key?: string,
+) {
   const temp = destination(output)
   try {
     await decryptSnapshot(input, temp, key)
-    verify(temp, mode)
+    verify(temp, mode, encodedKey)
+    emptyDestination(output)
     linkSync(temp, output)
   } finally {
     if (existsSync(temp)) unlinkSync(temp)
   }
 }
-export function restore(input: string, output: string, mode: Mode) {
+export function restore(input: string, output: string, mode: Mode, encodedKey: string) {
   const temp = destination(output)
-  copyFileSync(input, temp, constants.COPYFILE_EXCL)
   try {
-    verify(temp, mode)
+    copyFileSync(input, temp, constants.COPYFILE_EXCL)
+    verify(temp, mode, encodedKey)
+    emptyDestination(output)
     linkSync(temp, output)
   } finally {
-    unlinkSync(temp)
+    if (existsSync(temp)) unlinkSync(temp)
   }
 }
 
 export function snapshots(
-  db: DatabaseSync,
+  source: DatabaseSync | string,
   mode: Mode,
   dir: string,
+  encodedKey: string,
   remote?: ReturnType<typeof remoteBackups>,
 ) {
   const status = { verified: '', revision: 0, failed: false, remote: remote?.status }
@@ -84,14 +70,17 @@ export function snapshots(
     const temp = join(dir, '.pending-' + randomUUID())
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
-      await backup(db, temp)
-      const dbCopy = new DatabaseSync(temp)
-      try {
-        dbCopy.exec('PRAGMA journal_mode=DELETE')
-      } finally {
-        dbCopy.close()
-      }
-      const revision = verify(temp, mode)
+      // Copy the committed encrypted container online. Never materialize a
+      // plaintext SQLite file, even transiently during verification.
+      if (typeof source === 'string') {
+        const disk = new DatabaseSync(source, { readOnly: true })
+        try {
+          await backup(disk, temp)
+        } finally {
+          disk.close()
+        }
+      } else writeStorage(temp, ledgerKey(encodedKey), source)
+      const revision = verify(temp, mode, encodedKey)
       const date = new Date().toISOString()
       const latest = join(dir, 'latest.sqlite')
       renameSync(temp, latest)
@@ -126,9 +115,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const [input, output, mode] = process.argv.slice(2)
   if (!input || !output || !['cloudflare', 'local'].includes(mode))
     throw Error('Usage: node server/backup.ts snapshot.sqlite new.sqlite cloudflare|local')
+  if (existsSync('.env')) process.loadEnvFile()
+  const key = process.env.LEDGER_ENCRYPTION_KEY || ''
   if (input.endsWith('.enc')) {
-    if (existsSync('.env')) process.loadEnvFile()
-    await restoreEncrypted(input, output, mode as Mode, process.env.BACKUP_ENCRYPTION_KEY)
-  } else restore(input, output, mode as Mode)
+    await restoreEncrypted(input, output, mode as Mode, key, process.env.BACKUP_ENCRYPTION_KEY)
+  } else restore(input, output, mode as Mode, key)
   console.log('Verified and restored into a new file.')
 }

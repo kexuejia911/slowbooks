@@ -96,7 +96,13 @@ export interface Preview {
   mapping: Mapping
   source: string
   incomplete?: boolean
-  rows: (Fingerprint & { note: string; category: Category; line: number; duplicate: boolean })[]
+  rows: (Fingerprint & {
+    note: string
+    category: Category
+    line: number
+    duplicate: boolean
+    matchedByContent?: boolean
+  })[]
   errors: {
     line: number
     error:

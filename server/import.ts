@@ -62,6 +62,64 @@ export function savedMapping(p: Preview) {
     sourceHash: p.sourceAccount ? hash(p.sourceAccount) : undefined,
   })
 }
+const contentKey = (r: Pick<Fingerprint, 'date' | 'description' | 'amount'>) =>
+  hash([r.date, normalize(r.description), r.amount])
+
+// Reserve exact IDs across the entire file before consuming any fallback matches.
+// A stored transaction can cover at most one occurrence, even when ID coverage changes.
+function matchExisting(
+  rows: Preview['rows'],
+  existing: Fingerprint[],
+  locked: string,
+  errors: Preview['errors'],
+) {
+  const reserved = new Set(rows.filter((r) => r.duplicate).map((r) => r.fingerprint))
+  const groups = new Map<string, { plain: number; identified: number; next: number }>()
+  const group = (k: string) => {
+    let g = groups.get(k)
+    if (!g) {
+      g = { plain: 0, identified: 0, next: 1 }
+      groups.set(k, g)
+    }
+    return g
+  }
+  for (const old of existing) {
+    if (reserved.has(old.fingerprint)) continue
+    const g = group(contentKey(old))
+    if (old.fingerprint.startsWith('id:')) g.identified++
+    else {
+      g.plain++
+      g.next = Math.max(g.next, Number(old.fingerprint.split(':')[1]) + 1)
+    }
+  }
+  // New stable IDs can only cover unidentified rows. Different IDs stay distinct.
+  for (const row of rows) {
+    if (row.duplicate || !row.fingerprint.startsWith('id:')) continue
+    const g = group(contentKey(row))
+    if (g.plain) {
+      g.plain--
+      row.duplicate = true
+      row.matchedByContent = true
+    }
+  }
+  for (const row of rows) {
+    if (!row.fingerprint) {
+      const k = contentKey(row),
+        g = group(k)
+      if (g.plain) {
+        g.plain--
+        row.duplicate = true
+      } else if (g.identified) {
+        g.identified--
+        row.duplicate = true
+        row.matchedByContent = true
+      }
+      row.fingerprint = k + ':' + g.next++
+    }
+    if (!row.duplicate && row.date.slice(0, 7) <= locked)
+      errors.push({ line: row.line, error: 'locked' })
+  }
+}
 export function preview(
   csv: string,
   account: { schema: string | null; mapping: string | null },
@@ -128,7 +186,6 @@ export function preview(
     return results
   }
   const seen = new Map(existing.map((row) => [row.fingerprint, row]))
-  const occurrences = new Map<string, number>()
   let incoming = 0,
     outgoing = 0
   for (const { line, record } of records) {
@@ -237,11 +294,8 @@ export function preview(
     check(amount)
     if (amount > 0) incoming += amount
     else outgoing += amount
-    const key = hash([date, normalize(description), amount])
-    const n = (occurrences.get(key) || 0) + 1
-    occurrences.set(key, n)
     const id = get('id')
-    const fingerprint = id && !/^(?:n\/?a|null|-+)$/i.test(id) ? 'id:' + hash(id) : key + ':' + n
+    const fingerprint = id && !/^(?:n\/?a|null|-+)$/i.test(id) ? 'id:' + hash(id) : ''
     const prior = seen.get(fingerprint)
     if (
       prior &&
@@ -250,10 +304,6 @@ export function preview(
         normalize(prior.description) !== normalize(description))
     ) {
       results.errors.push({ line, error: 'conflict' })
-      continue
-    }
-    if (!prior && date.slice(0, 7) <= locked) {
-      results.errors.push({ line, error: 'locked' })
       continue
     }
     const cardPayment =
@@ -270,8 +320,9 @@ export function preview(
       duplicate: !!prior,
     }
     results.rows.push(row)
-    seen.set(fingerprint, row)
+    if (fingerprint) seen.set(fingerprint, row)
   }
+  matchExisting(results.rows, existing, locked, results.errors)
   if (!results.errors.length && totals.size) {
     const credits = totals.get('total credits'),
       debits = totals.get('total debits')

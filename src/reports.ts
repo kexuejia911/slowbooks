@@ -1,7 +1,9 @@
 import { review } from '../shared/review.ts'
 import type { Book, Category, Entry } from '../shared/model.ts'
 import { movements, financials, debitOf, creditOf, kindNames } from '../shared/accounting.ts'
-import { strToU8, zipSync } from 'fflate'
+import { strToU8 } from 'fflate'
+import { ZipWriter, BlobWriter, Uint8ArrayReader } from '@zip.js/zip.js/lib/zip-core-native.js'
+import { requireSession, sessionSignal, endSession } from './session.ts'
 import { categories, allKeys, totals, balance } from '../shared/ledger.ts'
 type Rows = (number | string)[][]
 const usd = (n: number) => (n / 100).toFixed(2)
@@ -109,27 +111,49 @@ export function annualFiles(book: Book, year: string, schedule = false) {
     'Monthly-balances.csv': csv(accounts),
   }
 }
+export async function encryptedZip(files: Record<string, Uint8Array>, password: string) {
+  if (password.trim().length < 12 || password.length > 256) throw Error('password')
+  const zip = new ZipWriter(new BlobWriter('application/zip'), {
+    useWebWorkers: false,
+    password,
+    encryptionStrength: 3,
+    zipCrypto: false,
+  })
+  for (const [name, bytes] of Object.entries(files)) {
+    sessionSignal.throwIfAborted()
+    await zip.add(name, new Uint8ArrayReader(bytes), { signal: sessionSignal })
+  }
+  return zip.close()
+}
+
 export async function download(
   book: Book,
   year: string,
   demo: boolean,
+  password: string,
   schedule = false,
   includeReceipts = false,
 ) {
+  const revision = demo ? undefined : book.revision
+  await requireSession(revision)
   const files: Record<string, Uint8Array> = annualFiles(book, year, schedule)
   if (includeReceipts) {
     for (const row of book.entries.filter((r) => r.date.startsWith(year)))
       for (const f of row.receipts ?? []) {
-        const res = await fetch('/api/receipt/' + f.id)
+        const res = await fetch('/api/receipt/' + f.id, { signal: sessionSignal })
+        if (res.status === 401 || res.status === 403 || res.redirected) endSession()
         if (!res.ok || res.headers.get('content-type') !== 'application/octet-stream')
           throw Error('receipt')
-        files['Receipts/' + row.id + '-' + f.id + '-' + f.name.replace(/[^a-zA-Z0-9._-]/g, '_')] =
-          new Uint8Array(await res.arrayBuffer())
+        // ZIP directory entries are public. Keep original names inside the encrypted CSV only.
+        files['Receipts/' + row.id + '-' + f.id + '.' + f.name.split('.').at(-1)] = new Uint8Array(
+          await res.arrayBuffer(),
+        )
       }
   }
-  const url = URL.createObjectURL(
-    new Blob([new Uint8Array(zipSync(files))], { type: 'application/zip' }),
-  )
+  const archive = await encryptedZip(files, password)
+  await requireSession(revision)
+  sessionSignal.throwIfAborted()
+  const url = URL.createObjectURL(archive)
   const a = document.createElement('a')
   a.href = url
   a.download = (demo ? 'SAMPLE-' : '') + 'SlowBooks-' + year + '.zip'

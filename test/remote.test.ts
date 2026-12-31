@@ -8,6 +8,7 @@ import { remoteBackups } from '../server/remote.ts'
 import { snapshots, restoreEncrypted, verify } from '../server/backup.ts'
 import { openBook } from '../server/book.ts'
 
+const localKey = randomBytes(32).toString('base64')
 const key = randomBytes(32).toString('base64')
 const settings = {
   BACKUP_REMOTE: 's3',
@@ -41,6 +42,7 @@ test('off by default, no ambient credentials, invalid remote settings never disa
     { BACKUP_REGION: 'x@invalid.org' },
     { BACKUP_BUCKET: '../bucket' },
     { BACKUP_ENCRYPTION_KEY: '' },
+    { LEDGER_ENCRYPTION_KEY: key },
     { BACKUP_PREFIX: 'a/../b' },
     { BACKUP_SECRET_ACCESS_KEY: '' },
     { BACKUP_REMOTE: 'r2', BACKUP_R2_ACCOUNT_ID: 'invalid' },
@@ -50,13 +52,13 @@ test('off by default, no ambient credentials, invalid remote settings never disa
       calls++
       return new Response()
     })!
-    const local = snapshots(book.db, 'local', dir, target)
+    const local = snapshots(book.db, 'local', dir, localKey, target)
     await local.save()
     assert.equal(local.status.remote?.state, 'configuration')
     assert.equal(local.status.failed, false)
   }
   assert.equal(calls, 0)
-  assert.equal(verify(join(dir, 'latest.sqlite'), 'local'), 1)
+  assert.equal(verify(join(dir, 'latest.sqlite'), 'local', localKey), 1)
 })
 
 for (const provider of ['s3', 'r2']) {
@@ -90,7 +92,7 @@ for (const provider of ['s3', 'r2']) {
         return new Response(null, { status: 200 })
       },
     )!
-    const local = snapshots(book.db, 'local', dir, target)
+    const local = snapshots(book.db, 'local', dir, localKey, target)
     await local.save()
     await target.finish()
     assert.equal(target.status.state, 'ok')
@@ -127,15 +129,17 @@ for (const provider of ['s3', 'r2']) {
     const file = join(dir, 'remote.enc'),
       dest = join(dir, 'restored.sqlite')
     writeFileSync(file, bytes)
-    await assert.rejects(restoreEncrypted(file, dest, 'local', randomBytes(32).toString('base64')))
-    await assert.rejects(restoreEncrypted(file, dest, 'cloudflare', key), /verification/)
+    await assert.rejects(
+      restoreEncrypted(file, dest, 'local', localKey, randomBytes(32).toString('base64')),
+    )
+    await assert.rejects(restoreEncrypted(file, dest, 'cloudflare', localKey, key), /verification/)
     assert.ok(!existsSync(dest))
-    await restoreEncrypted(file, dest, 'local', key)
+    await restoreEncrypted(file, dest, 'local', localKey, key)
     assert.deepEqual(readFileSync(dest), readFileSync(join(dir, 'latest.sqlite')))
-    await assert.rejects(restoreEncrypted(file, dest, 'local', key), /already exists/)
+    await assert.rejects(restoreEncrypted(file, dest, 'local', localKey, key), /already exists/)
     bytes[100] ^= 1
     writeFileSync(file, bytes)
-    await assert.rejects(restoreEncrypted(file, dest + '-bad', 'local', key))
+    await assert.rejects(restoreEncrypted(file, dest + '-bad', 'local', localKey, key))
     assert.ok(!readdirSync(dir).some((x) => x.startsWith('restored.sqlite-')))
   })
 }
@@ -167,7 +171,7 @@ test('a failed PUT is retried without a new write, and pending uploads coalesce 
     },
     () => now,
   )!
-  const local = snapshots(book.db, 'local', dir, target)
+  const local = snapshots(book.db, 'local', dir, localKey, target)
   await local.save()
   await target.finish()
   assert.equal(local.status.failed, false)
@@ -192,8 +196,8 @@ test('a failed PUT is retried without a new write, and pending uploads coalesce 
     const file = join(dir, 'cloud-' + i + '.enc'),
       dest = file + '.sqlite'
     writeFileSync(file, buffer)
-    await restoreEncrypted(file, dest, 'local', key)
-    assert.equal(verify(dest, 'local'), i === 0 ? 1 : 3)
+    await restoreEncrypted(file, dest, 'local', localKey, key)
+    assert.equal(verify(dest, 'local', localKey), i === 0 ? 1 : 3)
   }
 })
 
@@ -209,14 +213,14 @@ test('R2 jurisdiction endpoint is independent of login edition, invalid local ba
       return new Response(null, { status: 200 })
     },
   )!
-  const invalid = snapshots(book.db, 'cloudflare', dir, target)
+  const invalid = snapshots(book.db, 'cloudflare', dir, localKey, target)
   await invalid.save()
   assert.equal(invalid.status.failed, true)
   assert.equal(urls.length, 0)
   const cloud = openBook(':memory:', 'cloudflare')
   t.after(() => cloud.db.close())
   cloud.execute('setup', { name: 'Sample LLC', revision: 0 })
-  const local = snapshots(cloud.db, 'cloudflare', dir, target)
+  const local = snapshots(cloud.db, 'cloudflare', dir, localKey, target)
   await local.save()
   await target.finish()
   assert.deepEqual(urls, [

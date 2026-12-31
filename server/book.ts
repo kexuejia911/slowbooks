@@ -19,7 +19,8 @@ import type {
   Preview,
 } from '../shared/model.ts'
 import { isCategory as validCategory, validDate, statementBalance } from '../shared/ledger.ts'
-import { check, preview, classify, savedMapping } from './import.ts'
+import { check, preview, savedMapping } from './import.ts'
+import { normalize } from './banks.ts'
 import { connect } from './schema.ts'
 type StoredAccount = Account & { schema: string | null; mapping: string | null; code: string }
 function label(value: unknown, max = 100) {
@@ -29,8 +30,8 @@ function label(value: unknown, max = 100) {
 function validAmount(value: number) {
   return Number.isSafeInteger(value) && Math.abs(value) <= 999999999999
 }
-export function openBook(path: string, mode: Mode) {
-  const db = connect(path, mode)
+export function openBook(path: string, mode: Mode, key?: string) {
+  const { db, persist } = connect(path, mode, key)
   const one = <T>(sql: string, ...args: SQLInputValue[]) => db.prepare(sql).get(...args) as T | undefined
   const all = <T>(sql: string, ...args: SQLInputValue[]) => db.prepare(sql).all(...args) as T[]
   const run = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args)
@@ -63,33 +64,47 @@ export function openBook(path: string, mode: Mode) {
       [locked(b.account), cutoff() + '-12'].sort().at(-1)!,
       b.sourceAccount,
     )
-    // A multi-account export is posted one source at a time. Keep only hashes
-    // in the batch history. Undo releases that source and its destination.
-    if (data.sourceAccounts.length > 1) {
-      const prefix = data.source + ':'
-      const route = (source: string) => prefix + createHash('sha256').update(source).digest('hex')
-      const posted = all<{ source: string; account: number }>(
-        'SELECT source,account FROM batches WHERE source GLOB ?',
-        prefix + '*',
-      )
+    const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    const route = (name: string) => digest([data.institution ?? '', normalize(name)])
+    const origin = data.sourceAccount ? route(data.sourceAccount) : null
+    const posted = all<{ origin: string; account: number }>(
+      'SELECT DISTINCT origin,account FROM batches WHERE source=?',
+      data.source,
+    )
+    if (data.sourceAccounts.length) {
       data.routed = data.sourceAccounts.flatMap((source) => {
-        const hit = posted.find((r) => r.source === route(source))
+        const hit = posted.find((r) => r.origin === route(source))
         return hit ? [{ source, account: hit.account }] : []
       })
-      if (data.sourceAccount) {
-        data.routeConflict = data.routed.some(
-          (r) => (r.source === data.sourceAccount) !== (r.account === b.account),
-        )
-        data.source = route(data.sourceAccount)
-      }
-    }
-    if (one('SELECT id FROM batches WHERE account=? AND source=?', b.account, data.source))
+      if (origin)
+        data.routeConflict =
+          !!one('SELECT 1 FROM batches WHERE origin=? AND account<>?', origin, b.account) ||
+          posted.some((r) => r.account === b.account && r.origin !== origin)
+    } else data.routeConflict = posted.some((r) => r.account !== b.account)
+    // Replaying an overlapping file may fill holes left by undo. Preserve the
+    // original interpretation so changing signs or dates cannot re-post it.
+    const interpretation = digest(
+      data.rows.map((r) => [
+        r.date,
+        r.description,
+        r.amount,
+        r.fingerprint.startsWith('id:') ? r.fingerprint : null,
+      ]),
+    )
+    if (
+      one(
+        'SELECT 1 FROM batches WHERE account=? AND source=? AND interpretation<>?',
+        b.account,
+        data.source,
+        interpretation,
+      )
+    )
       for (const r of data.rows) r.duplicate = true
     if (acc.configured)
       for (const r of data.rows)
         if (!r.duplicate && r.date < acc.configured)
           data.errors.push({ line: r.line, error: 'beforeStart' })
-    return data
+    return { data, origin, interpretation }
   }
   const state = (): Book => {
     const entries = all<Omit<Entry, 'parts' | 'asset'> & { parts: string | null; asset: string | null }>(
@@ -236,7 +251,7 @@ export function openBook(path: string, mode: Mode) {
       run('DELETE FROM accounts WHERE id=?', b.id)
     },
     import(b) {
-      const data = inspect(b)
+      const { data, origin, interpretation } = inspect(b)
       check(
         !data.routeConflict &&
           !data.incomplete &&
@@ -247,12 +262,14 @@ export function openBook(path: string, mode: Mode) {
       const rows = data.rows.filter((r) => !r.duplicate)
       check(rows.length, 'duplicates')
       const batch = run(
-        'INSERT INTO batches(account,filename,created,count,source) VALUES(?,?,?,?,?)',
+        'INSERT INTO batches(account,filename,created,count,source,origin,interpretation) VALUES(?,?,?,?,?,?,?)',
         b.account,
         label(b.filename, 255),
         new Date().toISOString(),
         rows.length,
         data.source,
+        origin,
+        interpretation,
       ).lastInsertRowid
       const fund = find(b.account).code
       const insert = db.prepare(
@@ -420,8 +437,9 @@ export function openBook(path: string, mode: Mode) {
       for (const row of all<Pick<Entry, 'id' | 'description'>>(
         "SELECT id,description FROM activity WHERE category='pending'",
       )) {
-        const category = classify(row.description, current)
-        if (category !== 'pending') run('UPDATE journal SET category=? WHERE id=?', category, row.id)
+        const text = normalize(row.description)
+        if (current.find((r) => text.includes(r.keyword))?.keyword === keyword)
+          run('UPDATE journal SET category=? WHERE id=?', b.category, row.id)
       }
     },
     removeRule(b) {
@@ -455,7 +473,7 @@ export function openBook(path: string, mode: Mode) {
     check(b && typeof b === 'object')
     if (action === 'preview') {
       check(config().revision === b.revision, 'stale')
-      return inspect(b as ImportData)
+      return inspect(b as ImportData).data
     }
     check(Object.hasOwn(actions, action))
     db.exec('BEGIN IMMEDIATE')
@@ -477,6 +495,7 @@ export function openBook(path: string, mode: Mode) {
       db.exec('ROLLBACK')
       throw error
     }
+    persist()
     return state()
   }
   return { state, execute, db, config }

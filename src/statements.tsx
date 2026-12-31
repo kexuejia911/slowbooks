@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useRef } from 'react'
 import { ArrowRight, CheckCircle2, ChevronRight, Download } from 'lucide-react'
 import {
   financials,
@@ -8,7 +8,7 @@ import {
   type Financials,
   type Name,
 } from '../shared/accounting.ts'
-import { useApp, Select, money, Pages, Empty, dateLabel } from './core'
+import { useApp, Select, money, Pages, Empty, dateLabel, errorCode } from './core'
 import { download } from './reports'
 import { YearEnd } from './review'
 import { ProfitLoss } from './books'
@@ -303,6 +303,8 @@ export function Reports() {
   const [tax, setTax] = useState(false)
   const [receipts, setReceipts] = useState(false)
   const [working, setWorking] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [passwordError, setPasswordError] = useState(false)
   const { label } = useNames()
   const [tab, setTab] = useState<Tab>('profit')
   const [code, setCode] = useState('')
@@ -338,25 +340,87 @@ export function Reports() {
               {t('附原始凭证', 'Include receipts')}
             </label>
           )}
-          <button
-            disabled={working}
-            className="primary"
-            onClick={async () => {
-              setWorking(true)
-              try {
-                await download(book, year, demo, tax, receipts)
-              } catch {
-                fail('network')
-              } finally {
-                setWorking(false)
-              }
-            }}
-          >
+          <button disabled={working} className="primary" onClick={() => dialog.current?.showModal()}>
             <Download size={16} />
             {t('导出会计资料包', 'Export accountant ZIP')}
           </button>
         </div>
       </div>
+      <dialog
+        ref={dialog}
+        aria-label={t('加密导出', 'Encrypt export')}
+        onClose={() => {
+          dialog.current?.querySelector('form')?.reset()
+          setPasswordError(false)
+        }}
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            const input = new FormData(e.currentTarget)
+            const password = String(input.get('password'))
+            if (password.trim().length < 12 || password !== input.get('confirm'))
+              return setPasswordError(true)
+            dialog.current?.close()
+            setWorking(true)
+            try {
+              await download(book, year, demo, password, tax, receipts)
+            } catch (err) {
+              fail(errorCode(err) === 'stale' ? 'stale' : 'network')
+            } finally {
+              setWorking(false)
+            }
+          }}
+        >
+          <h2>
+            {year} · {t('加密导出', 'Encrypt export')}
+          </h2>
+          <small>
+            {t(
+              '为 ZIP 设置独立密码，至少 12 个字符。请另行告知会计。密码仅在本页使用，无法找回。',
+              'Choose a separate ZIP password of at least 12 characters. Share it separately. It stays in this page and cannot be recovered.',
+            )}
+          </small>
+          <label>
+            {t('压缩包密码', 'ZIP password')}
+            <input
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={12}
+              maxLength={256}
+            />
+          </label>
+          <label>
+            {t('确认密码', 'Confirm password')}
+            <input
+              name="confirm"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={12}
+              maxLength={256}
+            />
+          </label>
+          {passwordError && (
+            <div role="alert" className="error">
+              {t(
+                '请确认两次输入相同，去除首尾空格后至少 12 个字符。',
+                'Passwords must match and contain at least 12 characters excluding surrounding spaces.',
+              )}
+            </div>
+          )}
+          <footer>
+            <button type="button" onClick={() => dialog.current?.close()}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button type="submit" className="primary" disabled={working}>
+              {t('加密并下载', 'Encrypt and download')}
+            </button>
+          </footer>
+        </form>
+      </dialog>
       {tax && (
         <small>
           {t(

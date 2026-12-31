@@ -265,7 +265,7 @@ export function readStatement(csv: string) {
     first.slice(5).every((v) => !v) &&
     first[2] === '*' &&
     heading(first[0]) !== 'date'
-  const headerless = classic || !!dateOf(first[0].trim(), 'mdy')
+  const headerless = classic || first.some((v) => !!dateOf(v.trim(), 'mdy'))
   const headers = classic
     ? ['Date', 'Amount', '*', 'Check #', 'Description']
     : headerless
@@ -278,7 +278,7 @@ export function readStatement(csv: string) {
   for (const row of rows) {
     const r = row.record
     while (r.length > headers.length && r.at(-1) === '') r.pop()
-    if (r.length === headers.length && r.every((v, i) => heading(v) === bank.keys[i])) {
+    if (!headerless && r.length === headers.length && r.every((v, i) => heading(v) === bank.keys[i])) {
       skip(row, 'repeat')
       continue
     }
