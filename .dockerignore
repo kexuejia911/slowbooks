@@ -3,6 +3,8 @@
 !shared/
 !public/
 !src/
+!LICENSE
+!NOTICE
 !index.html
 !package*.json
 !editions/

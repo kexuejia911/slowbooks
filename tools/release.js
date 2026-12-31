@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { strToU8, zipSync } from 'fflate'
 const read = (path) => new Uint8Array(readFileSync(path))
-const { version } = JSON.parse(readFileSync('package.json'))
+const { version, license } = JSON.parse(readFileSync('package.json'))
 const dir = 'release/v' + version + '/'
 mkdirSync(dir, { recursive: true })
 const checks = []
@@ -20,6 +20,7 @@ for (const edition of ['local', 'cloudflare']) {
   }
   for (const path of [
     'LICENSE',
+    'NOTICE',
     'docs/overview.png',
     'README.md',
     'examples/bank.csv',
@@ -55,6 +56,7 @@ for (const edition of ['local', 'cloudflare']) {
     JSON.stringify({
       name: 'slowbooks-' + edition,
       version,
+      license,
       type: 'module',
       scripts: { start: 'node editions/' + edition + '/start.js' },
     }),
@@ -63,12 +65,13 @@ for (const edition of ['local', 'cloudflare']) {
     readFileSync(cf ? 'compose.yaml' : 'compose.local.yaml', 'utf8').replace(/^      target: .*\n/m, ''),
   )
   files['.dockerignore'] = strToU8(
-    '*\n!dist/\n!editions/\n!server/\n!shared/\n!node_modules/\n!package.json\n',
+    '*\n!dist/\n!editions/\n!server/\n!shared/\n!node_modules/\n!package.json\n!LICENSE\n!NOTICE\n!licenses/\n',
   )
   files['Dockerfile'] = strToU8(`FROM node:24-alpine
 WORKDIR /app
 ENV HOST=0.0.0.0 PORT=3000 NODE_ENV=production
-COPY package.json ./
+COPY package.json LICENSE NOTICE ./
+COPY licenses ./licenses
 COPY dist ./dist
 COPY editions ./editions
 COPY server ./server
@@ -82,6 +85,10 @@ CMD ["node","editions/${edition}/start.js"]
   const root = 'slowbooks-' + version + '-' + edition
   output(root + '.zip', zipSync({ [root]: files }))
 }
-output('slowbooks-migrate-' + version + '.mjs', read('tools/migrate.js'))
+// The standalone migration tool ships separately from the ZIP archives.
+const migration = readFileSync('tools/migrate.js', 'utf8')
+const notice = readFileSync('NOTICE', 'utf8')
+const terms = readFileSync('LICENSE', 'utf8')
+output('slowbooks-migrate-' + version + '.mjs', strToU8(migration + '\n/*\n' + notice + terms + '*/\n'))
 writeFileSync(dir + 'SHA256SUMS', checks.join('\n') + '\n')
 console.log('Release files:', dir)
