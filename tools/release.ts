@@ -98,7 +98,7 @@ for (const edition of ['local', 'cloudflare']) {
     'lucide-react',
     'fflate',
     '@zip.js/zip.js',
-    '@fontsource-variable/inter',
+    '@fontsource-variable/archivo',
   ]) {
     files['licenses/' + pkg.replace('/', '-') + '.txt'] = read('node_modules/' + pkg + '/LICENSE')
   }
@@ -131,10 +131,7 @@ for (const edition of ['local', 'cloudflare']) {
     }),
   )
   files['compose.yaml'] = strToU8(
-    readFileSync(cf ? 'compose.yaml' : 'compose.local.yaml', 'utf8').replace(
-      /^      target: .*\n/m,
-      '',
-    ),
+    readFileSync(cf ? 'compose.yaml' : 'compose.local.yaml', 'utf8').replace(/^      target: .*\n/m, ''),
   )
   files['.dockerignore'] = strToU8(
     '*\n!dist/\n!editions/\n!server/\n!shared/\n!node_modules/\n!package.json\n!LICENSE\n!NOTICE\n!licenses/\n',
@@ -170,9 +167,6 @@ if (!('output' in bundle) || bundle.output.length !== 1 || bundle.output[0].type
 const migration = bundle.output[0].code
 const notice = readFileSync('NOTICE', 'utf8')
 const terms = readFileSync('LICENSE', 'utf8')
-output(
-  'slowbooks-migrate-' + version + '.mjs',
-  strToU8(migration + '\n/*\n' + notice + terms + '*/\n'),
-)
+output('slowbooks-migrate-' + version + '.mjs', strToU8(migration + '\n/*\n' + notice + terms + '*/\n'))
 writeFileSync(dir + 'SHA256SUMS', checks.join('\n') + '\n')
 console.log('Release files:', dir)

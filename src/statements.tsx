@@ -43,7 +43,7 @@ function ProfitLoss({ postings }: { postings: Entry[] }) {
     pending: t('待分类', 'Uncategorized'),
   }
   return (
-    <>
+    <div className="statement">
       <section className="padded">
         <div className="section-title">
           <h2>
@@ -77,9 +77,10 @@ function ProfitLoss({ postings }: { postings: Entry[] }) {
         const keys = (Object.keys(sum.groups) as Category[]).filter((k) => categories[k][2] === g)
         if (!keys.length) return null
         return (
-          <section key={g}>
+          <section key={g} className={g}>
             <div className="section-title">
               <h2>{title}</h2>
+              {(g === 'income' || g === 'expense') && <b>{money(sum[g])}</b>}
             </div>
             {keys.map((k) => (
               <div className="list-item" key={k}>
@@ -99,7 +100,7 @@ function ProfitLoss({ postings }: { postings: Entry[] }) {
           </section>
         )
       })}
-    </>
+    </div>
   )
 }
 
@@ -107,7 +108,7 @@ function Sheet({ f, inspect }: Props) {
   const { t, year } = useApp()
   const { label } = useNames()
   return (
-    <>
+    <div className="statement">
       <section className="padded">
         <div className="section-title">
           <h2>
@@ -128,7 +129,7 @@ function Sheet({ f, inspect }: Props) {
         />
       </section>
       {(['asset', 'liability', 'equity'] as const).map((kind) => (
-        <section key={kind}>
+        <section key={kind} className={kind}>
           <div className="section-title">
             <h2>{label(kindNames[kind])}</h2>
             <b>{money({ asset: f.assets, liability: f.liabilities, equity: f.equity }[kind])}</b>
@@ -147,7 +148,7 @@ function Sheet({ f, inspect }: Props) {
             ))}
         </section>
       ))}
-    </>
+    </div>
   )
 }
 function TrialBalance({ f, inspect, chart }: { chart: boolean } & Props) {

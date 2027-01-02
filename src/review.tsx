@@ -33,7 +33,7 @@ export function YearEnd({ postings }: { postings: Entry[] }) {
           <details key={title} className="review-row">
             <summary>
               {title}
-              <b>{rows.length || '✓'}</b>
+              <b className={rows.length ? undefined : 'positive'}>{rows.length || '✓'}</b>
             </summary>
             {rows.map((r) => (
               <button className="link" key={r.id} onClick={() => open('entry', r)}>
@@ -45,7 +45,7 @@ export function YearEnd({ postings }: { postings: Entry[] }) {
         <details className="review-row">
           <summary>
             {t('未核对的月末余额', 'Unreconciled statements')}
-            <b>{statements.length || '✓'}</b>
+            <b className={statements.length ? undefined : 'positive'}>{statements.length || '✓'}</b>
           </summary>
           {statements.map((s) => (
             <small key={s}>{s}</small>

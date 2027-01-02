@@ -339,7 +339,7 @@ export function Reconcile() {
                   : t('账单月末余额', 'Statement ending balance')}
                 <input placeholder="0.00" value={input} onChange={(e) => setInput(e.target.value)} />
               </label>
-              <div className={same ? 'positive' : 'danger'}>
+              <div className={same ? 'positive' : statement === null ? 'muted' : 'danger'}>
                 {t('差额 ', 'Difference ')}
                 {statement === null ? '—' : money(statement - b.closing)}
               </div>

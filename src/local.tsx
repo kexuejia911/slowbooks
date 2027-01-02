@@ -1,12 +1,15 @@
 import { useState } from 'react'
-import { type Translate, errorCode, Logo, api, errorText } from './core'
+import { type Translate, errorCode, Logo, Mark, api, errorText } from './core'
 import { Languages } from 'lucide-react'
 export default function Login({ t, toggle }: { t: Translate; toggle: () => void }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   return (
-    <div className="signin">
-      <section className="padded">
+    <div className="signin split">
+      <div className="cover">
+        <Mark />
+      </div>
+      <section>
         <div className="section-title">
           <Logo />
           <button onClick={toggle}>

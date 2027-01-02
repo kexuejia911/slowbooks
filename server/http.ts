@@ -46,6 +46,7 @@ const types: Record<string, string> = {
   woff2: 'font/woff2',
   html: 'text/html',
   svg: 'image/svg+xml',
+  png: 'image/png',
 }
 export function app(
   book: ReturnType<typeof openBook>,

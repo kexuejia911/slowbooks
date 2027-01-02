@@ -1,56 +1,9 @@
 import type { Category, Entry as Transaction } from '../shared/model.ts'
 import React, { useState } from 'react'
-import { Search, Plus, ArrowUpRight, ArrowDownLeft, Ellipsis, ArrowLeftRight, X } from 'lucide-react'
-import {
-  useApp,
-  amountClass,
-  dateLabel,
-  money,
-  AccountSelect,
-  CategorySelect,
-  Select,
-  Empty,
-  usePages,
-} from './core'
-import { categories, months } from '../shared/ledger'
+import { Search, Plus, X } from 'lucide-react'
+import { useApp, dateLabel, money, AccountSelect, CategorySelect, Select, Empty, usePages } from './core'
+import { months } from '../shared/ledger'
 
-function Mark({ row }: { row: Transaction }) {
-  const name = row.description.toLowerCase()
-  if (name.startsWith('stripe')) return <i className="brand stripe">s</i>
-  if (name.startsWith('adobe'))
-    return (
-      <i className="brand adobe">
-        <svg width="20" height="19" viewBox="0 0 24 22" fill="white">
-          <path d="M1 1h8L1 21zm22 0h-8l8 20zM12 8l5 13h-3l-1.5-4h-4z" />
-        </svg>
-      </i>
-    )
-  if (name.startsWith('uber')) return <i className="brand uber">Uber</i>
-  if (name.startsWith('github')) return <i className="brand github">GH</i>
-  if (name.startsWith('figma'))
-    return (
-      <i className="brand figma">
-        <svg width="16" height="24" viewBox="0 0 16 24">
-          <circle cx="4" cy="4" r="4" fill="#fa5631" />
-          <circle cx="12" cy="4" r="4" fill="#fd8074" />
-          <circle cx="4" cy="12" r="4" fill="#a978ff" />
-          <circle cx="12" cy="12" r="4" fill="#30bafe" />
-          <circle cx="4" cy="20" r="4" fill="#20cb89" />
-        </svg>
-      </i>
-    )
-  const Icon =
-    categories[row.category][2] === 'excluded'
-      ? ArrowLeftRight
-      : row.amount > 0
-        ? ArrowDownLeft
-        : ArrowUpRight
-  return (
-    <i className={'tile ' + (row.amount > 0 ? 'income' : 'expense')}>
-      <Icon size={18} />
-    </i>
-  )
-}
 function canCategorize(row: Transaction, closed: string[]) {
   return !row.parts && !row.asset && row.date.slice(0, 4) > (closed[0] || '')
 }
@@ -71,61 +24,53 @@ export function Transactions({
       <table>
         <thead>
           <tr>
-            <th>{t('交易描述', 'Description')}</th>
+            {toggle && <th />}
             <th>{t('日期', 'Date')}</th>
+            <th>{t('交易描述', 'Description')}</th>
             <th>{t('分类', 'Category')}</th>
-            <th>{t('账户', 'Account')}</th>
-            <th className="num">{t('金额', 'Amount')}</th>
-            <th />
+            <th className="acct">{t('账户', 'Account')}</th>
+            <th className="num">{t('流入', 'Money in')}</th>
+            <th className="num">{t('流出', 'Money out')}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr className="clickable" key={r.id} onClick={() => open('entry', r)}>
-              <td>
-                <div className="row-label">
-                  {toggle ? (
-                    <input
-                      type="checkbox"
-                      aria-label={r.description}
-                      checked={chosen?.includes(r.id)}
-                      disabled={!canCategorize(r, book.closed)}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={() => toggle(r.id)}
-                    />
-                  ) : (
-                    <Mark row={r} />
+              {toggle && (
+                <td className="pick">
+                  <input
+                    type="checkbox"
+                    aria-label={r.description}
+                    checked={chosen?.includes(r.id)}
+                    disabled={!canCategorize(r, book.closed)}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggle(r.id)}
+                  />
+                </td>
+              )}
+              <td className="when">{dateLabel(r.date, en)}</td>
+              <td className="what">
+                <button className="clip entry-name" title={r.description}>
+                  {r.description}
+                  {r.note && <small>{r.note}</small>}
+                  {!!r.receipts?.length && (
+                    <small>
+                      {r.receipts.length} {t('份凭证', 'receipts')}
+                    </small>
                   )}
-                  <button className="clip entry-name" title={r.description}>
-                    {r.description}
-                    {r.note && <small>{r.note}</small>}
-                    {r.receipts?.length && (
-                      <small>
-                        {r.receipts.length} {t('份凭证', 'receipts')}
-                      </small>
-                    )}
-                  </button>
-                </div>
+                </button>
               </td>
-              <td>{dateLabel(r.date, en)}</td>
-              <td>
-                <span className={'badge ' + r.category + ' ' + categories[r.category][2]}>
-                  <i />
-                  {cat(r.category)}
-                </span>
+              <td className="kind">
+                <span className={r.category === 'pending' ? 'tag' : undefined}>{cat(r.category)}</span>
                 {r.category === 'transfer' && (
                   <small>
                     {r.mate ? t('已配对 #', 'Matched #') + r.mate : t('待配对', 'Unmatched')}
                   </small>
                 )}
               </td>
-              <td>{book.accounts.find((a) => a.id === r.account)?.name}</td>
-              <td className={'num amount ' + amountClass(r.amount)}>{money(r.amount, true)}</td>
-              <td>
-                <button className="icon" aria-label={t('编辑交易', 'Edit transaction')}>
-                  <Ellipsis size={17} />
-                </button>
-              </td>
+              <td className="acct">{book.accounts.find((a) => a.id === r.account)?.name}</td>
+              <td className="num amount positive">{r.amount > 0 && money(r.amount, true)}</td>
+              <td className="num amount">{r.amount <= 0 && money(r.amount, true)}</td>
             </tr>
           ))}
         </tbody>

@@ -309,6 +309,11 @@ try {
   for (const tab of ['年末检查', '资产负债表', '试算平衡', '日记账', '总账', '会计科目', '损益表']) {
     await btn(tab)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, tab)
+    // Statement columns must stack rather than squeeze on a phone.
+    for (const width of await page
+      .locator('.statement > section')
+      .evaluateAll((all) => all.map((el) => el.getBoundingClientRect().width)))
+      assert.ok(width > 340, tab)
   }
   await btn('菜单')
   await btn('账本设置')

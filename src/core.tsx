@@ -155,10 +155,26 @@ export async function api(action: string, data?: object) {
   if (!r.ok || result.error) throw Error(result.error || 'network')
   return result
 }
+// Drawn inline so the spine follows the text color on light and dark surfaces.
+export function Mark({ className = '' }: { className?: string }) {
+  return (
+    <svg className={'mark ' + className} viewBox="0 0 270 300" aria-hidden="true">
+      <path fill="currentColor" d="M0 36A36 36 0 0 1 36 0L48 0L48 300L36 300A36 36 0 0 1 0 264Z" />
+      <path
+        fill="var(--income)"
+        d="M69 0L212 0A44 44 0 0 1 256 44L256 78.68A30 30 0 0 1 241 104.66L69 203.96Z"
+      />
+      <path
+        fill="var(--expense)"
+        d="M69 227.96L219 141.36A34 34 0 0 1 270 170.81L270 256A44 44 0 0 1 226 300L69 300Z"
+      />
+    </svg>
+  )
+}
 export function Logo() {
   return (
     <div className="logo">
-      <img width="35" height="35" src="/logo.svg" alt="" />
+      <Mark />
       SlowBooks
     </div>
   )

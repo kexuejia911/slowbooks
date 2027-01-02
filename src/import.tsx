@@ -22,14 +22,16 @@ export function Imports() {
   return (
     <>
       <section className="drop" onClick={() => open('import')}>
-        <FileUp size={34} />
-        <h2>{t('导入银行或信用卡流水', 'Import bank or credit card activity')}</h2>
-        <p>
-          {t(
-            '每个文件对应一个账户。先预览，再确认入账。',
-            'One account per CSV. Preview before posting.',
-          )}
-        </p>
+        <FileUp size={30} />
+        <div className="grow">
+          <h2>{t('导入银行或信用卡流水', 'Import bank or credit card activity')}</h2>
+          <p>
+            {t(
+              '每个文件对应一个账户。先预览，再确认入账。',
+              'One account per CSV. Preview before posting.',
+            )}
+          </p>
+        </div>
         <button className="primary">
           <Upload size={16} />
           {t('导入 CSV', 'Import CSV')}
@@ -44,7 +46,7 @@ export function Imports() {
         ) : (
           book.batches.map((b) => (
             <div key={b.id} className="list-item">
-              <i className="tile income">
+              <i className="tile">
                 <FileSpreadsheet size={18} />
               </i>
               <div className="grow">
