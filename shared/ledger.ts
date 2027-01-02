@@ -1,4 +1,4 @@
-import type { Account, Entry, Category } from './model.ts'
+import type { Account, Entry, Category, Part } from './model.ts'
 // [中文, English, profit-and-loss group]. Amounts are always signed integer cents.
 export const categories = {
   split: ['已拆分', 'Split', 'internal'],
@@ -31,6 +31,11 @@ export const allKeys = Object.keys(categories) as Category[]
 export const categoryKeys: Category[] = allKeys.filter((k) => k !== 'split' && k !== 'depreciation')
 export const isCategory = (value: unknown): value is Category =>
   typeof value === 'string' && categoryKeys.includes(value as Category)
+export const splitCategories = categoryKeys.filter(
+  (k) => !['pending', 'transfer', 'equipment'].includes(k),
+)
+export const months = (year: string) =>
+  Array.from({ length: 12 }, (_, i) => year + '-' + String(i + 1).padStart(2, '0'))
 export const validDate = (s: unknown): s is string =>
   typeof s === 'string' &&
   /^\d{4}-\d\d-\d\d$/.test(s) &&
@@ -38,6 +43,11 @@ export const validDate = (s: unknown): s is string =>
   new Date(s).toISOString().startsWith(s) &&
   s >= '1900' &&
   s < '2200'
+export const maxCents = 999999999999
+export const validAmount = (value: number) => Number.isSafeInteger(value) && Math.abs(value) <= maxCents
+export const validPart = (part: Part) =>
+  !!part && splitCategories.includes(part.category) && validAmount(part.amount) && part.amount !== 0
+export const decimal = (n: number) => (n / 100).toFixed(2)
 export function cents(input: unknown) {
   let value = String(input ?? '')
     .trim()
@@ -46,7 +56,7 @@ export function cents(input: unknown) {
   const match = /^([+-]?)\s*\$?\s*(\d{1,3}(?:,\d{3})+|\d+|(?=\.\d))(?:\.(\d{1,2}))?$/.exec(value)
   if (!match) return null
   const n = Number(match[2].replaceAll(',', '')) * 100 + Number((match[3] || '').padEnd(2, '0'))
-  return n <= 999999999999 ? n * (match[1] === '-' ? -1 : 1) : null
+  return n <= maxCents ? n * (match[1] === '-' ? -1 : 1) : null
 }
 export type Kind = 'asset' | 'liability' | 'equity' | 'income' | 'expense'
 export const kindOf = (code: string): Kind => {
@@ -88,6 +98,26 @@ export function totals(rows: Entry[]) {
   }
   return { income, expense, profit: income - expense, pending, excluded, groups }
 }
+
+export function groupBy<T, K>(rows: T[], key: (row: T) => K) {
+  const groups = new Map<K, T[]>()
+  for (const row of rows) {
+    const k = key(row)
+    const group = groups.get(k)
+    if (group) group.push(row)
+    else groups.set(k, [row])
+  }
+  return groups
+}
+
+export function monthlyTotals(rows: Entry[], year: string) {
+  const byMonth = groupBy(rows, (r) => r.date.slice(0, 7))
+  return months(year).map((month) => {
+    const entries = byMonth.get(month) ?? []
+    return { month, rows: entries, ...totals(entries) }
+  })
+}
+
 // A first statement can establish an earlier start on accounts with inferred dates.
 export function statementBalance(
   account: Account,

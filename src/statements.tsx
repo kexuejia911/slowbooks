@@ -2,16 +2,18 @@ import { useMemo, useState, useRef } from 'react'
 import { ArrowRight, CheckCircle2, ChevronRight, Download } from 'lucide-react'
 import {
   financials,
+  movements,
   kindNames,
   creditOf,
   debitOf,
   type Financials,
   type Name,
 } from '../shared/accounting.ts'
-import { useApp, Select, money, Pages, Empty, dateLabel, errorCode } from './core'
+import { useApp, Select, money, Amounts, usePages, Empty, dateLabel, errorCode } from './core'
 import { download } from './reports'
 import { YearEnd } from './review'
-import { ProfitLoss } from './books'
+import type { Category, Entry } from '../shared/model.ts'
+import { categories, totals } from '../shared/ledger.ts'
 
 const tabs = {
   profit: ['损益表', 'Profit & loss'],
@@ -31,6 +33,76 @@ function useNames() {
     value === 0 ? '—' : (value > 0 ? t('借 ', 'Dr ') : t('贷 ', 'Cr ')) + money(Math.abs(value))
   return { label, balance }
 }
+function ProfitLoss({ postings }: { postings: Entry[] }) {
+  const { year, t, cat, go } = useApp()
+  const sum = totals(postings.filter((r) => r.date.startsWith(year)))
+  const groups = {
+    income: t('收入', 'Income'),
+    expense: t('支出', 'Expenses'),
+    excluded: t('不计入损益', 'Excluded'),
+    pending: t('待分类', 'Uncategorized'),
+  }
+  return (
+    <>
+      <section className="padded">
+        <div className="section-title">
+          <h2>
+            {year} · {t('年度损益表', 'Profit & loss')}
+          </h2>
+        </div>
+        <p>
+          {t(
+            '美元资料包含流水、逐月损益、对账、复式报表、固定资产及年末检查清单。',
+            'The USD export includes transactions, monthly P&L, reconciliation, ledger reports, assets and a year-end checklist.',
+          )}
+        </p>
+        {sum.pending > 0 && (
+          <button
+            className="notice"
+            onClick={() => go('transactions', { category: 'pending', period: year })}
+          >
+            {sum.pending} {t('笔待分类，未计入损益', 'uncategorized, excluded from P&L')}
+            <ChevronRight size={15} />
+          </button>
+        )}
+        <Amounts
+          values={[
+            [t('总收入', 'Income'), sum.income],
+            [t('总支出', 'Expenses'), sum.expense],
+            [t('净利润', 'Net profit'), sum.profit],
+          ]}
+        />
+      </section>
+      {Object.entries(groups).map(([g, title]) => {
+        const keys = (Object.keys(sum.groups) as Category[]).filter((k) => categories[k][2] === g)
+        if (!keys.length) return null
+        return (
+          <section key={g}>
+            <div className="section-title">
+              <h2>{title}</h2>
+            </div>
+            {keys.map((k) => (
+              <div className="list-item" key={k}>
+                <div className="grow">{cat(k)}</div>
+                <b>{money(sum.groups[k]! * (g === 'expense' ? -1 : 1))}</b>
+                {k !== 'depreciation' && (
+                  <button
+                    className="icon"
+                    aria-label={cat(k)}
+                    onClick={() => go('transactions', { period: year, category: k })}
+                  >
+                    <ChevronRight size={16} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </section>
+        )
+      })}
+    </>
+  )
+}
+
 function Sheet({ f, inspect }: Props) {
   const { t, year } = useApp()
   const { label } = useNames()
@@ -47,20 +119,13 @@ function Sheet({ f, inspect }: Props) {
             {t('资产等于负债与权益之和', 'Assets = liabilities + equity')}
           </div>
         </div>
-        <div className="numbers">
-          <div>
-            {t('总资产', 'Total assets')}
-            <strong>{money(f.assets)}</strong>
-          </div>
-          <div>
-            {t('总负债', 'Total liabilities')}
-            <strong>{money(f.liabilities)}</strong>
-          </div>
-          <div>
-            {t('所有者权益', 'Equity')}
-            <strong>{money(f.equity)}</strong>
-          </div>
-        </div>
+        <Amounts
+          values={[
+            [t('总资产', 'Total assets'), f.assets],
+            [t('总负债', 'Total liabilities'), f.liabilities],
+            [t('所有者权益', 'Equity'), f.equity],
+          ]}
+        />
       </section>
       {(['asset', 'liability', 'equity'] as const).map((kind) => (
         <section key={kind}>
@@ -168,8 +233,12 @@ function TrialBalance({ f, inspect, chart }: { chart: boolean } & Props) {
 function Journal({ f }: { f: Financials }) {
   const { book, open, en, t } = useApp()
   const { label } = useNames()
-  const [page, setPage] = useState(0)
-  const p = Math.max(0, Math.min(page, Math.ceil(f.journal.length / 25) - 1))
+  const { visible, controls } = usePages(f.journal)
+  const inspect = (source?: number) =>
+    open(
+      'entry',
+      book.entries.find((e) => e.id === source),
+    )
   return (
     <section>
       <div className="section-title">
@@ -191,7 +260,7 @@ function Journal({ f }: { f: Financials }) {
               </tr>
             </thead>
             <tbody>
-              {f.journal.slice(p * 25, p * 25 + 25).map((j) => (
+              {visible.map((j) => (
                 <tr key={j.id}>
                   <td>
                     {dateLabel(j.date, en)}
@@ -201,15 +270,7 @@ function Journal({ f }: { f: Financials }) {
                     {j.opening ? (
                       t('期初余额', 'Opening balance')
                     ) : (
-                      <button
-                        className="link"
-                        onClick={() =>
-                          open(
-                            'entry',
-                            book.entries.find((e) => e.id === j.source),
-                          )
-                        }
-                      >
+                      <button className="link" onClick={() => inspect(j.source)}>
                         <span className="clip">{j.description}</span>
                       </button>
                     )}
@@ -227,17 +288,16 @@ function Journal({ f }: { f: Financials }) {
           </table>
         </div>
       )}
-      <Pages page={p} count={f.journal.length} setPage={setPage} />
+      {controls}
     </section>
   )
 }
 function GeneralLedger({ f, code, inspect }: Props & { code: string }) {
   const { t, en } = useApp()
   const { label, balance } = useNames()
-  const [page, setPage] = useState(0)
   const r = f.byCode.get(code) ?? f.trial[0]
   const rows = f.lines.filter((l) => l.code === r.code)
-  const p = Math.max(0, Math.min(page, Math.ceil(rows.length / 25) - 1))
+  const { visible, controls } = usePages(rows)
   return (
     <section>
       <div className="section-title">
@@ -274,7 +334,7 @@ function GeneralLedger({ f, code, inspect }: Props & { code: string }) {
               </tr>
             </thead>
             <tbody>
-              {rows.slice(p * 25, p * 25 + 25).map((line) => (
+              {visible.map((line) => (
                 <tr key={line.item.id}>
                   <td>
                     {dateLabel(line.item.date, en)}
@@ -293,7 +353,7 @@ function GeneralLedger({ f, code, inspect }: Props & { code: string }) {
           </table>
         </div>
       )}
-      <Pages page={p} count={rows.length} setPage={setPage} />
+      {controls}
     </section>
   )
 }
@@ -308,7 +368,8 @@ export function Reports() {
   const { label } = useNames()
   const [tab, setTab] = useState<Tab>('profit')
   const [code, setCode] = useState('')
-  const f = useMemo(() => financials(book, year), [book, year])
+  const postings = useMemo(() => movements(book), [book])
+  const f = useMemo(() => financials(book, year, postings), [book, year, postings])
   const inspect = (code: string) => {
     setCode(code)
     setTab(code === '3400' ? 'profit' : 'ledger')
@@ -381,28 +442,22 @@ export function Reports() {
               'Choose a separate ZIP password of at least 12 characters. Share it separately. It stays in this page and cannot be recovered.',
             )}
           </small>
-          <label>
-            {t('压缩包密码', 'ZIP password')}
-            <input
-              name="password"
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={12}
-              maxLength={256}
-            />
-          </label>
-          <label>
-            {t('确认密码', 'Confirm password')}
-            <input
-              name="confirm"
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={12}
-              maxLength={256}
-            />
-          </label>
+          {[
+            ['password', t('压缩包密码', 'ZIP password')],
+            ['confirm', t('确认密码', 'Confirm password')],
+          ].map(([name, title]) => (
+            <label key={name}>
+              {title}
+              <input
+                name={name}
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={12}
+                maxLength={256}
+              />
+            </label>
+          ))}
           {passwordError && (
             <div role="alert" className="error">
               {t(
@@ -429,7 +484,7 @@ export function Reports() {
           )}
         </small>
       )}
-      {tab === 'review' && <YearEnd />}
+      {tab === 'review' && <YearEnd postings={postings} />}
       {clearing !== 0 && (
         <button className="notice" onClick={() => inspect('1800')}>
           {t(
@@ -450,7 +505,7 @@ export function Reports() {
             <ChevronRight size={16} />
           </button>
         )}
-      {tab === 'profit' && <ProfitLoss />}
+      {tab === 'profit' && <ProfitLoss postings={postings} />}
       {tab === 'sheet' && <Sheet f={f} inspect={inspect} />}
       {(tab === 'trial' || tab === 'chart') && (
         <TrialBalance f={f} inspect={inspect} chart={tab === 'chart'} />

@@ -74,6 +74,7 @@ for (const edition of ['local', 'cloudflare']) {
     'server/import.ts',
     'server/banks.ts',
     'server/book.ts',
+    'server/validation.ts',
     'editions/' + edition + '/auth.ts',
     'editions/' + edition + '/start.ts',
   ])

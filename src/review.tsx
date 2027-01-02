@@ -1,11 +1,11 @@
-import type { RemoteStatus } from '../shared/model.ts'
+import type { Entry, RemoteStatus } from '../shared/model.ts'
 import { useEffect, useState } from 'react'
 import { review } from '../shared/review.ts'
 import { useApp, money, api } from './core'
 
-export function YearEnd() {
+export function YearEnd({ postings }: { postings: Entry[] }) {
   const { book, year, t, save, open, demo, busy } = useApp()
-  const { pending, unmatched, missing, unregistered, statements, assets } = review(book, year)
+  const { pending, unmatched, missing, unregistered, statements, assets } = review(book, year, postings)
   const latest = book.closed[0] || ''
   const closed = year <= latest
   const eligible = year < book.asOf.slice(0, 4) && !pending.length

@@ -1,6 +1,6 @@
 import type { Book, Entry } from './model.ts'
 import { movements } from './accounting.ts'
-import { categories } from './ledger.ts'
+import { categories, groupBy, months } from './ledger.ts'
 
 export function compatible(a: Entry, b: Entry) {
   return (
@@ -14,13 +14,10 @@ export function compatible(a: Entry, b: Entry) {
 
 // Match only mutually unique candidates. Equal amounts alone never change a category.
 export function matchTransfers(entries: Entry[]) {
-  const groups = new Map<number, Entry[]>()
-  for (const r of entries) {
-    if (r.category !== 'transfer' || r.mate) continue
-    const group = groups.get(r.amount) ?? []
-    group.push(r)
-    groups.set(r.amount, group)
-  }
+  const groups = groupBy(
+    entries.filter((r) => r.category === 'transfer' && !r.mate),
+    (r) => r.amount,
+  )
   const candidates = new Map<number, Entry>()
   for (const group of groups.values())
     for (const row of group) {
@@ -38,7 +35,7 @@ export function matchTransfers(entries: Entry[]) {
   for (const [id, other] of candidates) if (candidates.get(other.id)?.id === id) other.mate = id
 }
 
-export function review(book: Book, year: string) {
+export function review(book: Book, year: string, postings = movements(book)) {
   const entries = book.entries.filter((r) => r.date.startsWith(year))
   const pending = book.entries.filter((r) => r.date.slice(0, 4) <= year && r.category === 'pending')
   const unmatched = entries.filter((r) => r.category === 'transfer' && !r.mate)
@@ -54,16 +51,16 @@ export function review(book: Book, year: string) {
   )
   const unregistered = equipment.filter((r) => !r.asset)
   const statements: string[] = []
+  const periods = months(year)
   for (const a of book.accounts) {
-    for (let i = 1; i <= 12; i++) {
-      const month = year + '-' + String(i).padStart(2, '0')
+    for (const month of periods) {
       if (month < a.start.slice(0, 7) || month > book.asOf.slice(0, 7)) continue
       if (!book.checks.some((c) => c.account === a.id && c.month === month))
         statements.push(a.name + ' · ' + month)
     }
   }
   const charges = new Map<number, { annual: number; total: number }>()
-  for (const r of movements(book)) {
+  for (const r of postings) {
     if (r.category !== 'depreciation' || r.date.slice(0, 4) > year) continue
     const charge = charges.get(r.id) ?? { annual: 0, total: 0 }
     charge.total -= r.amount

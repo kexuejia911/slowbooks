@@ -1,8 +1,8 @@
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { ledgerKey, readStorage, writeStorage } from './storage.ts'
-import { validDate, isCategory } from '../shared/ledger.ts'
+import { validDate, validPart, maxCents } from '../shared/ledger.ts'
 import type { Mode } from '../shared/model.ts'
 import { offsets } from '../shared/accounting.ts'
 
@@ -30,7 +30,7 @@ CREATE INDEX source_account ON batches(origin);
 CREATE INDEX source_file ON batches(source,account);
 CREATE TABLE journal (
  id INTEGER PRIMARY KEY AUTOINCREMENT, account INTEGER NOT NULL, fund TEXT NOT NULL,
- date TEXT, description TEXT NOT NULL DEFAULT '', amount INTEGER NOT NULL CHECK(amount<>0 AND abs(amount)<=999999999999),
+ date TEXT, description TEXT NOT NULL DEFAULT '', amount INTEGER NOT NULL CHECK(amount<>0 AND abs(amount)<=${maxCents}),
  parts TEXT, asset TEXT, category TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', batch INTEGER, fingerprint TEXT,
  contra TEXT AS (CASE category ${contra} END) VIRTUAL NOT NULL,
  debit TEXT AS (CASE WHEN amount>0 THEN fund ELSE contra END) STORED NOT NULL,
@@ -84,37 +84,18 @@ function install(db: DatabaseSync, mode: Mode) {
     receipts: 'id entry name digest',
   })) {
     const record = (side: string) =>
-      'json_object(' +
-      keys
+      `json_object(${keys
         .split(' ')
-        .map((k) => "'" + k + "'," + side + '.' + k)
-        .join(',') +
-      ')'
+        .map((k) => `'${k}',${side}.${k}`)
+        .join(',')})`
     for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
       const before = op === 'INSERT' ? 'NULL' : record('OLD')
       const after = op === 'DELETE' ? 'NULL' : record('NEW')
+      // The exact SQL text is part of the stored ledger format.
       db.exec(
-        'CREATE TRIGGER log_' +
-          table +
-          '_' +
-          op +
-          ' AFTER ' +
-          op +
-          ' ON ' +
-          table +
-          ' WHEN ' +
-          before +
-          ' IS NOT ' +
-          after +
-          " BEGIN INSERT INTO audit(revision,entity,operation,previous,current) SELECT revision+1,'" +
-          table +
-          "','" +
-          op +
-          "'," +
-          before +
-          ',' +
-          after +
-          ' FROM config; END;',
+        `CREATE TRIGGER log_${table}_${op} AFTER ${op} ON ${table} WHEN ${before} IS NOT ${after} ` +
+          `BEGIN INSERT INTO audit(revision,entity,operation,previous,current) ` +
+          `SELECT revision+1,'${table}','${op}',${before},${after} FROM config; END;`,
       )
     }
   }
@@ -143,55 +124,38 @@ function canonical() {
 
 // Shared by startup, snapshots, offline restore and the standalone migration bundle.
 export function verifyLedger(db: DatabaseSync, mode: Mode) {
-  if (db.prepare('PRAGMA user_version').get()?.user_version !== 3 || definitions(db) !== canonical())
+  const get = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).get(...args)
+  if (get('PRAGMA user_version')?.user_version !== 3 || definitions(db) !== canonical())
     throw Error('Unsupported ledger format or missing schema objects')
   if (
     !['local', 'cloudflare'].includes(mode) ||
-    db.prepare('SELECT mode FROM deployment WHERE id=1').get()?.mode !== mode
+    get('SELECT mode FROM deployment WHERE id=1')?.mode !== mode
   )
     throw Error('Ledger verification failed: authentication mode does not match this ledger.')
-  const revision = db.prepare('SELECT revision FROM config WHERE id=1').get()?.revision
+  const revision = get('SELECT revision FROM config WHERE id=1')?.revision
   if (
     typeof revision !== 'number' ||
     !Number.isSafeInteger(revision) ||
     revision < 0 ||
-    db.prepare('SELECT 1 FROM config WHERE id<>1').get() ||
-    db.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok' ||
-    db.prepare('PRAGMA foreign_key_check').get() ||
-    db
-      .prepare(
-        'SELECT id FROM journal_lines GROUP BY id HAVING sum(debit)<>sum(credit) OR count(code)<>count(*)',
-      )
-      .get() ||
-    db
-      .prepare(
-        "SELECT id FROM journal WHERE category='split' AND amount IS NOT (SELECT sum(json_extract(value,'$.amount')) FROM json_each(parts))",
-      )
-      .get() ||
-    db
-      .prepare(
-        "SELECT 1 FROM activity WHERE category='pending' AND substr(date,1,4)<=(SELECT max(year) FROM closures)",
-      )
-      .get() ||
-    db
-      .prepare(
-        'SELECT 1 FROM batches b WHERE count<>(SELECT count(*) FROM journal j WHERE j.batch=b.id)',
-      )
-      .get() ||
-    db.prepare('SELECT 1 FROM audit WHERE revision>? OR revision<1').get(revision)
+    get('SELECT 1 FROM config WHERE id<>1') ||
+    get('PRAGMA integrity_check')?.integrity_check !== 'ok' ||
+    get('PRAGMA foreign_key_check') ||
+    get(
+      'SELECT id FROM journal_lines GROUP BY id HAVING sum(debit)<>sum(credit) OR count(code)<>count(*)',
+    ) ||
+    get(
+      "SELECT id FROM journal WHERE category='split' AND amount IS NOT (SELECT sum(json_extract(value,'$.amount')) FROM json_each(parts))",
+    ) ||
+    get(
+      "SELECT 1 FROM activity WHERE category='pending' AND substr(date,1,4)<=(SELECT max(year) FROM closures)",
+    ) ||
+    get('SELECT 1 FROM batches b WHERE count<>(SELECT count(*) FROM journal j WHERE j.batch=b.id)') ||
+    get('SELECT 1 FROM audit WHERE revision>? OR revision<1', revision)
   )
     throw Error('Ledger verification failed')
   for (const row of db.prepare('SELECT value FROM journal,json_each(journal.parts)').iterate()) {
     const part = JSON.parse(String(row.value))
-    if (
-      !part ||
-      !isCategory(part.category) ||
-      ['pending', 'transfer', 'equipment'].includes(part.category) ||
-      !Number.isSafeInteger(part.amount) ||
-      !part.amount ||
-      Math.abs(part.amount) > 999999999999
-    )
-      throw Error('Split verification failed')
+    if (!validPart(part)) throw Error('Split verification failed')
   }
   // Compare cumulative signed movements with each locked month, including idle months.
   for (const row of db

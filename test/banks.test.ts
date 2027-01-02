@@ -11,6 +11,25 @@ const read = (csv: string, source?: string) =>
   preview(csv, { mapping: null, schema: null }, null, [], [], '', source)
 const checking = 'Mercury Checking xx1111',
   credit = 'Mercury Credit'
+
+test('statement statuses are normalized and only posted rows reach the preview', () => {
+  const statuses = ['In   Progress', 'Paid', 'Voided', 'PendingApproval', 'Unknown']
+  const data = read(
+    'Date,Description,Amount,Status\n' +
+      statuses.map((status) => '2026-01-01,Example,1,' + status).join('\n'),
+  )
+  assert.deepEqual(
+    data.rows.map((r) => r.line),
+    [3],
+  )
+  assert.deepEqual(data.skipped, [
+    { line: 2, reason: 'pending' },
+    { line: 4, reason: 'failed' },
+    { line: 5, reason: 'pending' },
+  ])
+  assert.deepEqual(data.errors, [{ line: 6, error: 'status' }])
+})
+
 test('Mercury: explicit source selection, settlement, fallback, transfers, routing, undo and re-import', (t) => {
   const b = openBook(':memory:', 'cloudflare')
   t.after(() => b.db.close())

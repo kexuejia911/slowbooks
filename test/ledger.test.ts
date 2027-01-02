@@ -232,7 +232,8 @@ test('editing a cash entry and an opening replaces both sides, deleting leaves n
   assert.equal(edited.id, row.id)
   assert.equal(edited.debit, '6110')
   assert.equal(edited.credit, '2000-2')
-  run('account', { type: 'bank', id: 1, name: 'Checking', opening: 8500 })
+  // The only transaction moved to the card. Anchor the empty bank account to the report year.
+  run('account', { type: 'bank', id: 1, name: 'Checking', opening: 8500, configured: '2026-01-01' })
   assert.equal(b.state().openings.length, 2)
   assert.equal(financials(b.state(), '2026').assets, 8500)
   run('removeEntry', { id: row.id })
@@ -346,6 +347,11 @@ test('split deposits retain a single bank movement, audit, gross income, fees an
     { amount: -3000, category: 'fees' },
   ] as const
   assert.throws(() => run('entry', { ...r, parts: [parts[0], { ...parts[1], amount: -2999 }] }), /split/)
+  for (const category of ['pending', 'transfer', 'equipment', 'split', 'depreciation'] as const) {
+    const invalid = [parts[0], { ...parts[1], category }]
+    assert.throws(() => run('entry', { ...r, parts: invalid }), /split/)
+  }
+  assert.deepEqual(b.state().entries, [r])
   const s = run('entry', { ...r, parts: [...parts] })
   assert.equal(s.entries.length, 1)
   const f = financials(s, '2024')
@@ -468,7 +474,15 @@ test('straight-line book charges stop at residual, exact cents roll forward and 
   assert.equal(financials(s, '2025').profit, 0)
   const files = annualFiles(s, '2024')
   assert.match(Buffer.from(files['Fixed-assets.csv']).toString(), /"66.67","100.01","1.00"/)
-  assert.match(Buffer.from(files['Profit-and-loss.csv']).toString(), /Book depreciation/)
+  const pnl = parse(files['Profit-and-loss.csv'], { bom: true, columns: true }) as Record<
+    string,
+    string
+  >[]
+  const charges = pnl.find((row) => row.Category === 'Book depreciation')!
+  assert.equal(charges['2024-01'], '33.33')
+  assert.equal(charges['2024-02'], '33.34')
+  assert.equal(charges['2024-03'], '0.00')
+  assert.equal(charges['Year total (USD)'], '66.67')
   run('closeYear', { year: '2023' })
   assert.throws(() => run('entry', { ...s.entries[0], asset: { ...asset, months: 2 } }), /closed/)
 })

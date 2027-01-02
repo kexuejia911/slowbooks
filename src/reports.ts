@@ -1,12 +1,27 @@
 import { review } from '../shared/review.ts'
 import type { Book, Category, Entry } from '../shared/model.ts'
-import { movements, financials, debitOf, creditOf, kindNames } from '../shared/accounting.ts'
+import {
+  movements,
+  financials,
+  debitOf,
+  creditOf,
+  kindNames,
+  type Financials,
+} from '../shared/accounting.ts'
 import { strToU8 } from 'fflate'
 import { ZipWriter, BlobWriter, Uint8ArrayReader } from '@zip.js/zip.js/lib/zip-core-native.js'
 import { requireSession, sessionSignal, endSession } from './session.ts'
-import { categories, allKeys, totals, balance } from '../shared/ledger.ts'
+import {
+  categories,
+  allKeys,
+  totals,
+  monthlyTotals,
+  months,
+  balance,
+  groupBy,
+  decimal as usd,
+} from '../shared/ledger.ts'
 type Rows = (number | string)[][]
-const usd = (n: number) => (n / 100).toFixed(2)
 function field(value: string | number) {
   let text = String(value ?? '')
   // Protect spreadsheet readers against merchant descriptions interpreted as formulas.
@@ -18,26 +33,39 @@ function csv(rows: Rows) {
   return strToU8('\ufeff' + rows.map((row) => row.map(field).join(',')).join('\r\n') + '\r\n')
 }
 export function annualFiles(book: Book, year: string, schedule = false) {
-  const entries = book.entries.filter((r) => r.date.startsWith(year)).reverse()
-  const postings = movements(book).filter((r) => r.date.startsWith(year))
+  const postings = movements(book)
+  const annual = postings.filter((r) => r.date.startsWith(year))
+  return {
+    ...ledgerFiles(financials(book, year, postings), year),
+    ...reviewFiles(book, year, review(book, year, postings)),
+    ...(schedule ? { 'Schedule-C-reference.csv': scheduleC(annual, year) } : {}),
+    'Transactions.csv': transactionCsv(book, year),
+    'Profit-and-loss.csv': profitLossCsv(annual, year, book.name),
+    'Monthly-balances.csv': balanceCsv(book, year),
+  }
+}
+
+function profitLossCsv(postings: Entry[], year: string, company: string) {
   const sum = totals(postings)
-  const months = Array.from({ length: 12 }, (_, i) => year + '-' + String(i + 1).padStart(2, '0'))
-  const lines = months.map((m) => totals(postings.filter((r) => r.date.startsWith(m))))
-  const pnl: Rows = [['Group', 'Category', ...months, 'Year total (USD)', 'Company']]
+  const lines = [...monthlyTotals(postings, year), sum]
+  const pnl: Rows = [['Group', 'Category', ...months(year), 'Year total (USD)', 'Company']]
   for (const group of ['income', 'expense', 'profit', 'excluded', 'pending'] as const) {
     for (const key of allKeys) {
       const [, label, g] = categories[key]
       if (g === group && Object.hasOwn(sum.groups, key))
-        pnl.push([
-          g,
-          label,
-          ...[...lines, sum].map((l) => usd((l.groups[key] || 0) * (g === 'expense' ? -1 : 1))),
-        ])
+        pnl.push([g, label, ...lines.map((l) => usd((l.groups[key] || 0) * (g === 'expense' ? -1 : 1)))])
     }
     if (group !== 'excluded' && group !== 'pending')
-      pnl.push([group, 'Total ' + group, ...[...lines, sum].map((l) => usd(l[group]))])
+      pnl.push([group, 'Total ' + group, ...lines.map((l) => usd(l[group]))])
   }
-  pnl.push(['Uncategorized count', 'Excluded from P&L', ...[...lines, sum].map((l) => l.pending)])
+  pnl.push(['Uncategorized count', 'Excluded from P&L', ...lines.map((l) => l.pending)])
+  return csv(pnl.map((row, i) => (i ? [...row, company] : row)))
+}
+
+function transactionCsv(book: Book, year: string) {
+  const entries = book.entries.filter((r) => r.date.startsWith(year)).reverse()
+  const accounts = new Map(book.accounts.map((a) => [a.id, a]))
+  const batches = new Map<number | null, string>(book.batches.map((b) => [b.id, b.filename]))
   const tx: Rows = [
     [
       'Date',
@@ -56,7 +84,7 @@ export function annualFiles(book: Book, year: string, schedule = false) {
     ],
   ]
   for (const r of entries) {
-    const acc = book.accounts.find((a) => a.id === r.account)!
+    const acc = accounts.get(r.account)!
     tx.push([
       r.date,
       acc.name,
@@ -65,13 +93,18 @@ export function annualFiles(book: Book, year: string, schedule = false) {
       usd(r.amount),
       ...categories[r.category].slice(1),
       r.note,
-      book.batches.find((b) => b.id === r.batch)?.filename ?? 'Manual',
+      batches.get(r.batch) ?? 'Manual',
       r.id,
       r.mate ?? '',
       r.receipts?.map((f) => f.name).join(' | ') ?? '',
       r.parts?.map((p) => categories[p.category][1] + ' ' + usd(p.amount)).join(' | ') ?? '',
     ])
   }
+  return csv(tx)
+}
+
+function balanceCsv(book: Book, year: string) {
+  const periods = months(year)
   const accounts: Rows = [
     [
       'Month',
@@ -86,7 +119,7 @@ export function annualFiles(book: Book, year: string, schedule = false) {
     ],
   ]
   for (const a of book.accounts)
-    for (const month of months) {
+    for (const month of periods) {
       if (month < a.start.slice(0, 7)) continue
       const b = balance(a, book.entries, month),
         c = book.checks.find((c) => c.account === a.id && c.month === month)
@@ -102,15 +135,9 @@ export function annualFiles(book: Book, year: string, schedule = false) {
         a.start,
       ])
     }
-  return {
-    ...ledgerFiles(book, year),
-    ...reviewFiles(book, year),
-    ...(schedule ? { 'Schedule-C-reference.csv': scheduleC(postings, year) } : {}),
-    'Transactions.csv': csv(tx),
-    'Profit-and-loss.csv': csv(pnl.map((row, i) => (i ? [...row, book.name] : row))),
-    'Monthly-balances.csv': csv(accounts),
-  }
+  return csv(accounts)
 }
+
 export async function encryptedZip(files: Record<string, Uint8Array>, password: string) {
   if (password.trim().length < 12 || password.length > 256) throw Error('password')
   const zip = new ZipWriter(new BlobWriter('application/zip'), {
@@ -161,8 +188,7 @@ export async function download(
   setTimeout(() => URL.revokeObjectURL(url), 2000)
 }
 
-function ledgerFiles(book: Book, year: string) {
-  const f = financials(book, year)
+function ledgerFiles(f: Financials, year: string) {
   const name = (code: string) => f.byCode.get(code)!.name[1]
   const columns: Rows = [
     [
@@ -194,7 +220,7 @@ function ledgerFiles(book: Book, year: string) {
     journal.push([
       item.id,
       item.date,
-      item.opening ? 'Opening balance' : item.description,
+      item.description,
       item.debit,
       name(item.debit),
       item.credit,
@@ -216,12 +242,7 @@ function ledgerFiles(book: Book, year: string) {
     ],
   ]
   const sums = [0, 0, 0, 0, 0, 0]
-  const grouped = new Map<string, typeof f.lines>()
-  for (const line of f.lines) {
-    const group = grouped.get(line.code)
-    if (group) group.push(line)
-    else grouped.set(line.code, [line])
-  }
+  const grouped = groupBy(f.lines, (line) => line.code)
   for (const r of f.trial) {
     const amounts = [
       debitOf(r.opening),
@@ -272,8 +293,7 @@ function ledgerFiles(book: Book, year: string) {
   }
 }
 
-function reviewFiles(book: Book, year: string) {
-  const data = review(book, year)
+function reviewFiles(book: Book, year: string, data: ReturnType<typeof review>) {
   const assets: Rows = [
     [
       'Source ID',
@@ -323,24 +343,27 @@ function reviewFiles(book: Book, year: string) {
 }
 
 function scheduleC(entries: Entry[], year: string) {
-  const refs: Partial<Record<Category, string>> = {
-    sales: '1',
-    cost: '4 / Part III',
-    otherIn: '6',
-    ads: '8',
-    fees: '10',
-    contractor: '11',
-    depreciation: '13',
-    insurance: '15',
-    loanInterest: '16c',
-    professional: '17',
-    rent: '20b',
-    supplies: '22',
-    travel: '24a',
-    meals: '24b',
-    utilities: '25',
-    other: '27b',
-    software: '27b',
+  type Line = Category | 'returns'
+  const refs: Partial<Record<Line, [string, string?]>> = {
+    sales: ['1', 'Verify gross receipts against processor reports'],
+    returns: ['2'],
+    cost: ['4 / Part III', 'Reconcile inventory and purchases'],
+    otherIn: ['6'],
+    ads: ['8'],
+    fees: ['10'],
+    contractor: ['11'],
+    depreciation: ['13', 'Book only. Determine tax depreciation separately'],
+    insurance: ['15', 'Check insurance type'],
+    loanInterest: ['16c', 'Review loan type and business use'],
+    professional: ['17'],
+    rent: ['20b', 'Check property type'],
+    supplies: ['22'],
+    travel: ['24a'],
+    meals: ['24b', 'Gross before deductibility limits'],
+    utilities: ['25'],
+    other: ['27b'],
+    software: ['27b'],
+    interest: ['Review', 'Verify business treatment'],
   }
   const rows: Rows = [
     [
@@ -351,7 +374,7 @@ function scheduleC(entries: Entry[], year: string) {
       'Review with accountant · no tax calculation',
     ],
   ]
-  const groups = new Map<string, number>()
+  const groups = new Map<Line, number>()
   for (const r of entries) {
     const group = categories[r.category][2]
     if (group !== 'income' && group !== 'expense' && group !== 'pending') continue
@@ -362,23 +385,13 @@ function scheduleC(entries: Entry[], year: string) {
     )
   }
   for (const [key, value] of groups) {
-    const k = key as Category
-    const caution: Partial<Record<Category, string>> = {
-      meals: 'Gross before deductibility limits',
-      depreciation: 'Book only. Determine tax depreciation separately',
-      sales: 'Verify gross receipts against processor reports',
-      cost: 'Reconcile inventory and purchases',
-      interest: 'Verify business treatment',
-      insurance: 'Check insurance type',
-      loanInterest: 'Review loan type and business use',
-      rent: 'Check property type',
-    }
+    const [line, caution] = refs[key] ?? ['Review']
     rows.push([
       year,
-      key === 'returns' ? '2' : (refs[k] ?? 'Review'),
-      key === 'returns' ? 'Sales refunds' : categories[k][1],
+      line,
+      key === 'returns' ? 'Sales refunds' : categories[key][1],
       usd(value),
-      caution[k] ?? 'Verify eligibility, line and business use',
+      caution ?? 'Verify eligibility, line and business use',
     ])
   }
   return csv(rows)

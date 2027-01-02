@@ -1,6 +1,3 @@
-import { createHash } from 'node:crypto'
-import { matchTransfers, compatible } from '../shared/review.ts'
-import type { Receipt } from '../shared/model.ts'
 import type { SQLInputValue } from 'node:sqlite'
 import type {
   Book,
@@ -11,6 +8,7 @@ import type {
   Batch,
   Check,
   Rule,
+  Receipt,
   Posting,
   Mode,
   ImportData,
@@ -18,23 +16,21 @@ import type {
   Requests,
   Preview,
 } from '../shared/model.ts'
-import { isCategory as validCategory, validDate, statementBalance } from '../shared/ledger.ts'
-import { check, preview, savedMapping } from './import.ts'
+import { matchTransfers, compatible } from '../shared/review.ts'
+import { isCategory, validAmount, validDate, statementBalance } from '../shared/ledger.ts'
+import { check, label, prepareEntry, receipt } from './validation.ts'
+import { hash, preview, savedMapping } from './import.ts'
 import { normalize } from './banks.ts'
 import { connect } from './schema.ts'
+
 type StoredAccount = Account & { schema: string | null; mapping: string | null; code: string }
-function label(value: unknown, max = 100) {
-  check(typeof value === 'string' && value.trim() && value.trim().length <= max && !value.includes('\0'))
-  return value.trim()
-}
-function validAmount(value: number) {
-  return Number.isSafeInteger(value) && Math.abs(value) <= 999999999999
-}
+
 export function openBook(path: string, mode: Mode, key?: string) {
   const { db, persist } = connect(path, mode, key)
   const one = <T>(sql: string, ...args: SQLInputValue[]) => db.prepare(sql).get(...args) as T | undefined
   const all = <T>(sql: string, ...args: SQLInputValue[]) => db.prepare(sql).all(...args) as T[]
   const run = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args)
+  const entryById = (id: number) => one<Entry>('SELECT * FROM activity WHERE id=?', id)
   const config = () => one<Pick<Book, 'name' | 'revision'>>('SELECT name,revision FROM config')!
   const rules = () => all<Rule>('SELECT * FROM rules ORDER BY length(keyword) DESC,id DESC')
   const find = (id: number) => {
@@ -64,8 +60,7 @@ export function openBook(path: string, mode: Mode, key?: string) {
       [locked(b.account), cutoff() + '-12'].sort().at(-1)!,
       b.sourceAccount,
     )
-    const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-    const route = (name: string) => digest([data.institution ?? '', normalize(name)])
+    const route = (name: string) => hash([data.institution ?? '', normalize(name)])
     const origin = data.sourceAccount ? route(data.sourceAccount) : null
     const posted = all<{ origin: string; account: number }>(
       'SELECT DISTINCT origin,account FROM batches WHERE source=?',
@@ -73,7 +68,8 @@ export function openBook(path: string, mode: Mode, key?: string) {
     )
     if (data.sourceAccounts.length) {
       data.routed = data.sourceAccounts.flatMap((source) => {
-        const hit = posted.find((r) => r.origin === route(source))
+        const sourceOrigin = route(source)
+        const hit = posted.find((r) => r.origin === sourceOrigin)
         return hit ? [{ source, account: hit.account }] : []
       })
       if (origin)
@@ -83,7 +79,7 @@ export function openBook(path: string, mode: Mode, key?: string) {
     } else data.routeConflict = posted.some((r) => r.account !== b.account)
     // Replaying an overlapping file may fill holes left by undo. Preserve the
     // original interpretation so changing signs or dates cannot re-post it.
-    const interpretation = digest(
+    const interpretation = hash(
       data.rows.map((r) => [
         r.date,
         r.description,
@@ -125,11 +121,12 @@ export function openBook(path: string, mode: Mode, key?: string) {
       index.get(first)!.mate = second
       index.get(second)!.mate = first
     }
-    const latest = cutoff()
+    const years = closed()
+    const latest = years[0] || ''
     matchTransfers(entries.filter((e) => e.date.slice(0, 4) > latest))
     return {
       asOf: new Date().toISOString().slice(0, 10),
-      closed: closed(),
+      closed: years,
       entries,
       openings: all<Posting>(
         "SELECT j.id,j.debit,j.credit,j.cents,f.start AS date FROM journal j JOIN funds f ON f.id=j.account WHERE category='opening' ORDER BY j.id",
@@ -187,7 +184,7 @@ export function openBook(path: string, mode: Mode, key?: string) {
       run('DELETE FROM closures WHERE year=?', year)
     },
     bulk({ ids, category }) {
-      check(Array.isArray(ids) && ids.length && ids.length <= 10000 && validCategory(category))
+      check(Array.isArray(ids) && ids.length && ids.length <= 10000 && isCategory(category))
       for (const id of ids) {
         check(
           Number.isSafeInteger(id) &&
@@ -199,8 +196,8 @@ export function openBook(path: string, mode: Mode, key?: string) {
       }
     },
     pair({ first, second }) {
-      const a = one<Entry>('SELECT * FROM activity WHERE id=?', first),
-        b = one<Entry>('SELECT * FROM activity WHERE id=?', second)
+      const a = entryById(first),
+        b = entryById(second)
       check(a && b && compatible(a, b))
       unpair(first)
       unpair(second)
@@ -277,7 +274,7 @@ export function openBook(path: string, mode: Mode, key?: string) {
       )
       for (const row of rows) {
         const category = b.overrides?.[row.line] ?? row.category
-        check(validCategory(category))
+        check(isCategory(category))
         insert.run(
           b.account,
           fund,
@@ -306,128 +303,54 @@ export function openBook(path: string, mode: Mode, key?: string) {
     },
     entry(b) {
       const acc = find(b.account)
-      const fund = acc.code
       check(validDate(b.date) && validAmount(b.amount) && b.amount)
       check(!acc.configured || b.date >= acc.configured, 'beforeStart')
-      let parts = null,
-        asset = null
-      if (b.parts !== undefined) {
-        check(Array.isArray(b.parts) && b.parts.length >= 2 && b.parts.length <= 20, 'split')
-        const items = b.parts.map((p) => {
-          check(
-            p &&
-              validCategory(p.category) &&
-              !['pending', 'transfer', 'equipment'].includes(p.category) &&
-              validAmount(p.amount) &&
-              p.amount,
-            'split',
-          )
-          return { category: p.category, amount: p.amount }
-        })
-        check(items.reduce((sum, p) => sum + p.amount, 0) === b.amount && !b.keyword, 'split')
-        parts = JSON.stringify(items)
-        b.category = 'split'
-      } else check(validCategory(b.category))
-      if (b.asset) {
-        const { service, months, residual } = b.asset
-        check(
-          b.category === 'equipment' &&
-            b.amount < 0 &&
-            validDate(service) &&
-            service >= b.date &&
-            Number.isInteger(months) &&
-            months > 0 &&
-            months <= 600 &&
-            validAmount(residual) &&
-            residual >= 0 &&
-            residual < -b.amount,
-          'asset',
-        )
-        asset = JSON.stringify({ service, months, residual })
-      }
-      const description = label(b.description, 500),
-        note = b.note ? label(b.note, 500) : ''
-      if (b.id) {
-        const old = one<Entry>('SELECT * FROM activity WHERE id=?', b.id)
+      const { parts, asset, description, note } = prepareEntry(b)
+      const values = [b.account, acc.code, b.date, description, b.amount, b.category, note, parts, asset]
+      let id = b.id
+      if (id) {
+        const old = entryById(id)
         check(old)
-        if (
-          old.category === 'transfer' &&
-          (b.category !== 'transfer' ||
-            old.date !== b.date ||
-            old.account !== b.account ||
-            old.amount !== b.amount)
-        )
-          unpair(old.id)
-        if (old.batch || old.date.slice(0, 7) <= locked(old.account)) {
-          check(
-            old.date === b.date &&
-              old.description === description &&
-              old.amount === b.amount &&
-              old.account === b.account,
-            'locked',
-          )
-        } else editable(b.account, b.date)
+        const unchanged = old.date === b.date && old.account === b.account && old.amount === b.amount
+        if (old.category === 'transfer' && (b.category !== 'transfer' || !unchanged)) unpair(old.id)
+        if (old.batch || old.date.slice(0, 7) <= locked(old.account))
+          check(unchanged && old.description === description, 'locked')
+        else editable(b.account, b.date)
         run(
-          'UPDATE journal SET category=?,note=?,description=?,amount=?,date=?,account=?,fund=?,parts=?,asset=? WHERE id=?',
-          b.category,
-          note,
-          description,
-          b.amount,
-          b.date,
-          b.account,
-          fund,
-          parts,
-          asset,
-          b.id,
+          'UPDATE journal SET (account,fund,date,description,amount,category,note,parts,asset)=(?,?,?,?,?,?,?,?,?) WHERE id=?',
+          ...values,
+          id,
         )
       } else {
         editable(b.account, b.date)
-        run(
-          'INSERT INTO journal(account,fund,date,description,amount,category,note,parts,asset) VALUES(?,?,?,?,?,?,?,?,?)',
-          b.account,
-          fund,
-          b.date,
-          description,
-          b.amount,
-          b.category,
-          note,
-          parts,
-          asset,
+        id = Number(
+          run(
+            'INSERT INTO journal(account,fund,date,description,amount,category,note,parts,asset) VALUES(?,?,?,?,?,?,?,?,?)',
+            ...values,
+          ).lastInsertRowid,
         )
       }
-      const id = b.id || one<{ id: number }>('SELECT last_insert_rowid() AS id')!.id
       if (b.discard) {
         check(Array.isArray(b.discard))
         for (const file of b.discard)
           check(run('DELETE FROM receipts WHERE id=? AND entry=?', file, id).changes)
       }
       if (b.upload) {
-        const name = label(b.upload.name, 180)
-        check(typeof b.upload.base64 === 'string' && !/[\\/\x00-\x1f]/.test(name), 'receipt')
-        const data = Buffer.from(b.upload.base64, 'base64')
-        check(
-          data.length <= 6 * 1024 * 1024 &&
-            data.toString('base64') === b.upload.base64 &&
-            ((/\.pdf$/i.test(name) && data.subarray(0, 5).toString() === '%PDF-') ||
-              (/\.jpe?g$/i.test(name) && data.subarray(0, 3).toString('hex') === 'ffd8ff') ||
-              (/\.png$/i.test(name) && data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')),
-          'receipt',
-        )
-        const digest = createHash('sha256').update(data).digest('hex')
+        const { name, data, digest } = receipt(b.upload)
         check(!one('SELECT 1 FROM receipts WHERE entry=? AND digest=?', id, digest), 'receipt')
         run('INSERT INTO receipts(entry,name,digest,data) VALUES(?,?,?,?)', id, name, digest, data)
       }
       if (b.keyword) actions.rule({ keyword: b.keyword, category: b.category })
     },
     removeEntry(b) {
-      const row = one<Entry>('SELECT * FROM activity WHERE id=?', b.id)
+      const row = entryById(b.id)
       check(row && !row.batch)
       editable(row.account, row.date)
       run('DELETE FROM journal WHERE id=?', b.id)
     },
     rule(b) {
-      const keyword = label(b.keyword, 120).toLowerCase().replace(/\s+/g, ' ')
-      check(validCategory(b.category) && b.category !== 'pending')
+      const keyword = normalize(label(b.keyword, 120))
+      check(isCategory(b.category) && b.category !== 'pending')
       run(
         'INSERT INTO rules(keyword,category) VALUES(?,?) ON CONFLICT(keyword) DO UPDATE SET category=excluded.category',
         keyword,

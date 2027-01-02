@@ -18,15 +18,14 @@ import {
   AccountSelect,
   CategorySelect,
   AccountIcon,
+  Amounts,
   Modal,
   Empty,
-  decimal,
   money,
   today,
 } from './core'
-import { categories, balance, statementBalance, totals, cents } from '../shared/ledger'
+import { balance, statementBalance, cents, decimal } from '../shared/ledger'
 import { History } from './review'
-import { movements } from '../shared/accounting.ts'
 import { Transactions } from './transactions'
 
 export function AccountForm({ item }: { item?: DialogItems['account'] }) {
@@ -295,23 +294,16 @@ export function Reconcile() {
             />
           </label>
         </div>
-        <div className="numbers">
-          {(
+        <Amounts
+          values={[
+            [t('期初', 'Opening'), b.opening],
+            [t('本月变动', 'Monthly change'), b.change],
             [
-              [t('期初', 'Opening'), b.opening],
-              [t('本月变动', 'Monthly change'), b.change],
-              [
-                a.type === 'credit' ? t('月末欠款', 'Closing debt') : t('月末余额', 'Closing balance'),
-                b.closing,
-              ],
-            ] as const
-          ).map(([k, v]) => (
-            <div key={k}>
-              {k}
-              <strong>{money(v)}</strong>
-            </div>
-          ))}
-        </div>
+              a.type === 'credit' ? t('月末欠款', 'Closing debt') : t('月末余额', 'Closing balance'),
+              b.closing,
+            ],
+          ]}
+        />
         {check ? (
           <div className="inline">
             <CheckCircle2 className="positive" />
@@ -390,87 +382,6 @@ export function Reconcile() {
         </div>
         <Transactions rows={rows} />
       </section>
-    </>
-  )
-}
-export function ProfitLoss() {
-  const { book, year, t, cat, go } = useApp()
-  const rows = movements(book).filter((r) => r.date.startsWith(year)),
-    sum = totals(rows)
-  return (
-    <>
-      <section className="padded">
-        <div className="section-title">
-          <h2>
-            {year} · {t('年度损益表', 'Profit & loss')}
-          </h2>
-        </div>
-        <p>
-          {t(
-            '美元资料包含流水、逐月损益、对账、复式报表、固定资产及年末检查清单。',
-            'The USD export includes transactions, monthly P&L, reconciliation, ledger reports, assets and a year-end checklist.',
-          )}
-        </p>
-        {sum.pending > 0 && (
-          <button
-            className="notice"
-            onClick={() => go('transactions', { category: 'pending', period: year })}
-          >
-            {sum.pending} {t('笔待分类，未计入损益', 'uncategorized, excluded from P&L')}
-            <ChevronRight size={15} />
-          </button>
-        )}
-        <div className="numbers">
-          {(
-            [
-              [t('总收入', 'Income'), sum.income],
-              [t('总支出', 'Expenses'), sum.expense],
-              [t('净利润', 'Net profit'), sum.profit],
-            ] as const
-          ).map(([k, v]) => (
-            <div key={k}>
-              {k}
-              <strong>{money(v)}</strong>
-            </div>
-          ))}
-        </div>
-      </section>
-      {['income', 'expense', 'excluded', 'pending'].map((g, i) => {
-        const keys = (Object.keys(sum.groups) as Category[]).filter((k) => categories[k][2] === g)
-        return (
-          keys.length > 0 && (
-            <section key={g}>
-              <div className="section-title">
-                <h2>
-                  {
-                    [
-                      t('收入', 'Income'),
-                      t('支出', 'Expenses'),
-                      t('不计入损益', 'Excluded'),
-                      t('待分类', 'Uncategorized'),
-                    ][i]
-                  }
-                </h2>
-              </div>
-              {keys.map((k) => (
-                <div className="list-item" key={k}>
-                  <div className="grow">{cat(k)}</div>
-                  <b>{money(sum.groups[k]! * (g === 'expense' ? -1 : 1))}</b>
-                  {k !== 'depreciation' && (
-                    <button
-                      className="icon"
-                      aria-label={cat(k)}
-                      onClick={() => go('transactions', { period: year, category: k })}
-                    >
-                      <ChevronRight size={16} />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </section>
-          )
-        )
-      })}
     </>
   )
 }

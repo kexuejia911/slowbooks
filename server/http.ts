@@ -1,4 +1,6 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { check } from './validation.ts'
 import type { snapshots } from './backup.ts'
 import type { openBook } from './book.ts'
 import type { Mode, Requests } from '../shared/model.ts'
@@ -15,9 +17,7 @@ export interface Identity {
     json: (status: number, value: unknown) => void
   }): Promise<boolean | void>
 }
-import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
-import { check } from './import.ts'
+
 async function body(req: IncomingMessage, max: number): Promise<Record<string, unknown>> {
   check(
     req.headers['content-type']?.split(';')[0] === 'application/json' &&

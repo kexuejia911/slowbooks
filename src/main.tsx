@@ -25,7 +25,8 @@ import {
 import { Context, Logo, Select, api, errorText, currentYear, errorCode } from './core'
 import { categories } from '../shared/ledger'
 import { Dashboard } from './dashboard'
-import { Ledger, Entry } from './transactions'
+import { Ledger } from './transactions'
+import { Entry } from './entry'
 import { Imports, Importer } from './import'
 import { Accounts, AccountForm, Reconcile, Rules, Setup } from './books'
 import { Reports } from './statements'
@@ -204,6 +205,7 @@ function App() {
     ['reports', ChartColumn, t('财务报表', 'Reports')],
     ['rules', ListFilter, t('分类规则', 'Rules')],
   ]
+  const pending = book.entries.filter((r) => r.category === 'pending').length
   const Screen = screens[page]
   const toast = message ? (
     <div role="status" className={'toast ' + (message.error ? 'problem' : '')}>
@@ -260,9 +262,7 @@ function App() {
                 <button className={page === id ? 'active' : ''} onClick={() => go(id)}>
                   <Icon size={19} />
                   {label}
-                  {id === 'transactions' && book.entries.some((r) => r.category === 'pending') && (
-                    <em>{book.entries.filter((r) => r.category === 'pending').length}</em>
-                  )}
+                  {id === 'transactions' && pending > 0 && <em>{pending}</em>}
                 </button>
               </React.Fragment>
             ))}

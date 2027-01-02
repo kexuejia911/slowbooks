@@ -10,9 +10,9 @@ import {
   ArrowRight,
   Info,
 } from 'lucide-react'
-import { useApp, money, monthName, months, Empty } from './core'
+import { useApp, money, monthName, Empty } from './core'
 import { movements } from '../shared/accounting.ts'
-import { totals, categories } from '../shared/ledger'
+import { totals, categories, monthlyTotals } from '../shared/ledger'
 import { Transactions } from './transactions'
 const palette = ['#128568', '#77ceae', '#7d92e6', '#edb366', '#b7c3cb']
 function Spark({ values, color, name }: { values: number[]; color: string; name: string }) {
@@ -269,10 +269,7 @@ export function Dashboard() {
   const rows = all.filter((r) => r.date.startsWith(year))
   const sum = totals(rows)
   const previous = totals(all.filter((r) => r.date.startsWith(String(+year - 1))))
-  const series = months(year).map((month) => {
-    const lines = rows.filter((r) => r.date.startsWith(month))
-    return { ...totals(lines), label: monthName(month, en), rows: lines }
-  })
+  const series = monthlyTotals(rows, year).map((m) => ({ ...m, label: monthName(m.month, en) }))
   return (
     <>
       <Metrics {...{ sum, previous, series }} />

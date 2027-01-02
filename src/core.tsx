@@ -10,10 +10,10 @@ import type {
   Preview,
 } from '../shared/model.ts'
 import type { LucideIcon } from 'lucide-react'
-import React, { createContext, useContext, useEffect, useRef } from 'react'
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { X, ChevronDown, Landmark, CreditCard, Check } from 'lucide-react'
 import { endSession } from './session'
-import { categoryKeys } from '../shared/ledger.ts'
+import { categoryKeys, splitCategories } from '../shared/ledger.ts'
 
 export type Translate = (cn: string, en: string) => string
 export type Page =
@@ -66,16 +66,14 @@ export function useApp() {
   return ctx
 }
 export const errorCode = (err: unknown) => (err instanceof Error ? err.message : 'network')
-export const pad = (n: number) => String(n).padStart(2, '0')
+const pad = (n: number) => String(n).padStart(2, '0')
 const now = new Date()
 export const today = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-')
 export const currentYear = today.slice(0, 4)
-export const months = (year: string) => Array.from({ length: 12 }, (_, i) => year + '-' + pad(i + 1))
 export const money = (n: number, signed = false) =>
   (n < 0 ? '−' : signed && n > 0 ? '+' : '') +
   '$' +
   (Math.abs(n) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-export const decimal = (n: number) => (n / 100).toFixed(2)
 export const amountClass = (n: number) => (n > 0 ? 'positive' : n < 0 ? 'negative' : '')
 export const monthName = (m: string, en: boolean) =>
   en ? new Date(m + '-01T00:00').toLocaleString('en-US', { month: 'short' }) : Number(m.slice(5)) + '月'
@@ -231,8 +229,7 @@ export function CategorySelect({
   return (
     <Select aria-label={t('分类', 'Category')} {...props}>
       {all && <option value="">{t('全部分类', 'All categories')}</option>}
-      {categoryKeys
-        .filter((k) => !splitPart || !['pending', 'transfer', 'equipment'].includes(k))
+      {(splitPart ? splitCategories : categoryKeys)
         .filter((k) => !excludePending || k !== 'pending')
         .map((k) => (
           <option key={k} value={k}>
@@ -262,28 +259,36 @@ export function Save({ children, disabled }: React.PropsWithChildren<{ disabled?
 export function Empty({ children }: React.PropsWithChildren) {
   return <div className="empty">{children}</div>
 }
-export function Pages({
-  count,
-  page,
-  setPage,
-  limit = 25,
-}: {
-  count: number
-  page: number
-  setPage: (page: number) => void
-  limit?: number
-}) {
-  const { t } = useApp()
-  const max = Math.ceil(count / limit)
-  return max > 1 ? (
-    <div className="pages">
-      <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
-        {t('上一页', 'Previous')}
-      </button>
-      {page + 1} / {max}
-      <button type="button" disabled={page >= max - 1} onClick={() => setPage(page + 1)}>
-        {t('下一页', 'Next')}
-      </button>
+export function Amounts({ values }: { values: [string, number][] }) {
+  return (
+    <div className="numbers">
+      {values.map(([label, amount]) => (
+        <div key={label}>
+          {label}
+          <strong>{money(amount)}</strong>
+        </div>
+      ))}
     </div>
-  ) : null
+  )
+}
+
+export function usePages<T>(rows: T[], limit = 25) {
+  const { t } = useApp()
+  const [selected, setPage] = useState(0)
+  const max = Math.ceil(rows.length / limit)
+  const page = Math.max(0, Math.min(selected, max - 1))
+  const start = page * limit
+  const controls =
+    max > 1 ? (
+      <div className="pages">
+        <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
+          {t('上一页', 'Previous')}
+        </button>
+        {page + 1} / {max}
+        <button type="button" disabled={page >= max - 1} onClick={() => setPage(page + 1)}>
+          {t('下一页', 'Next')}
+        </button>
+      </div>
+    ) : null
+  return { visible: rows.slice(start, start + limit), controls, resetPage: () => setPage(0) }
 }

@@ -1,5 +1,4 @@
 import type { Account, Preview, Mapping, Category } from '../shared/model.ts'
-import { errorCode } from './core'
 import React, { useState, useRef } from 'react'
 import { FileUp, FileSpreadsheet, Plus, Undo2, Upload } from 'lucide-react'
 import {
@@ -10,11 +9,12 @@ import {
   CategorySelect,
   Select,
   Save,
-  Pages,
+  usePages,
   Empty,
   amountClass,
   api,
   errorText,
+  errorCode,
 } from './core'
 
 export function Imports() {
@@ -80,7 +80,6 @@ export function Importer({ item }: { item?: Account }) {
   const [account, setAccount] = useState(item?.id || book.accounts.at(-1)!.id)
   const [file, setFile] = useState<File | null>(null),
     [result, setResult] = useState<(Preview & { csv: string }) | null>(null),
-    [page, setPage] = useState(0),
     [overrides, setOverrides] = useState<Record<number, Category>>({}),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(false),
@@ -88,6 +87,8 @@ export function Importer({ item }: { item?: Account }) {
   const ref = useRef<HTMLInputElement>(null),
     request = useRef(0)
   const [advanced, setAdvanced] = useState(false)
+  const rows = result?.rows ?? []
+  const { visible, controls, resetPage } = usePages(rows, 15)
   async function inspect(
     f: File | null | undefined,
     acc: number,
@@ -100,7 +101,7 @@ export function Importer({ item }: { item?: Account }) {
     setError('')
     setFile(f ?? null)
     setResult(null)
-    setPage(0)
+    resetPage()
     setOverrides({})
     setLoading(false)
     if (!f) return
@@ -130,7 +131,6 @@ export function Importer({ item }: { item?: Account }) {
     }
   }
   const m = result?.mapping,
-    rows = result?.rows || [],
     fresh = rows.filter((r) => !r.duplicate)
   const config = (key: keyof Mapping, label: string, options?: Record<string, string>) => (
     <label>
@@ -466,7 +466,7 @@ export function Importer({ item }: { item?: Account }) {
                           </tr>
                         </thead>
                         <tbody>
-                          {rows.slice(page * 15, page * 15 + 15).map((r) => (
+                          {visible.map((r) => (
                             <tr key={r.line}>
                               <td>{r.date}</td>
                               <td>
@@ -500,7 +500,7 @@ export function Importer({ item }: { item?: Account }) {
                         </tbody>
                       </table>
                     </div>
-                    <Pages count={rows.length} page={page} setPage={setPage} limit={15} />
+                    {controls}
                   </>
                 )}
                 <footer>

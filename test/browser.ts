@@ -111,8 +111,17 @@ try {
   await btn('Create book')
   await page.getByPlaceholder('Chase • 1234').fill('Chase')
   await btn('Save & import')
+  const preview = page.locator('dialog .preview tbody tr')
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'pages.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('Date,Description,Amount\n' + '2026-01-02,Example,1\n'.repeat(16)),
+  })
+  await btn('Next')
+  assert.equal(await preview.count(), 1)
   await page.locator('input[type=file]').setInputFiles('examples/bank.csv')
   await page.getByText('Confirm import (4)').waitFor()
+  assert.equal(await preview.count(), 4)
   await shot('import')
   await btn('Confirm import (4)')
   await page.getByText('Cloud Studio', { exact: true }).click()

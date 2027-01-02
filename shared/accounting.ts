@@ -95,7 +95,7 @@ export const normal = (kind: Kind, value: number) =>
 
 // All internal net balances are debit-positive. Only presentation changes the normal sign.
 // Close prior revenue/expenses into retained earnings at the reporting boundary.
-export function financials(book: Book, year: string) {
+export function financials(book: Book, year: string, postings = movements(book)) {
   const accounts = chart(book.accounts.filter((a) => a.start.slice(0, 4) <= year))
   const trial = accounts.map<Trial>((s) => ({ ...s, opening: 0, debits: 0, credits: 0, ending: 0 }))
   const byCode = new Map(trial.map((r) => [r.code, r]))
@@ -121,7 +121,7 @@ export function financials(book: Book, year: string) {
       carry(o.credit, -o.cents)
     } else journal.push({ ...o, description: 'Opening balance', note: '', opening: true })
   }
-  for (const tx of movements(book)) {
+  for (const tx of postings) {
     if (tx.date > end) continue
     const cents = Math.abs(tx.amount)
     if (tx.date < start) {

@@ -1,10 +1,8 @@
 import type { Column, Mapping, Preview } from '../shared/model.ts'
 import { parse } from 'csv-parse/sync'
+import { check } from './validation.ts'
 import { cents } from '../shared/ledger.ts'
 
-export function check(ok: unknown, code = 'invalid'): asserts ok {
-  if (!ok) throw Object.assign(new Error(code), { code, status: 400 })
-}
 export const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 
 const fields: Record<Column, string[]> = {

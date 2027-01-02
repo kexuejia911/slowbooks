@@ -1,9 +1,10 @@
 import type { Category, Column, Mapping, Rule, Fingerprint, Preview } from '../shared/model.ts'
 import { validDate, categoryKeys, categories } from '../shared/ledger.ts'
 import { createHash } from 'node:crypto'
-import { check, dateOf, readStatement, bankCents, normalize } from './banks.ts'
-export { check }
-const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+import { dateOf, readStatement, bankCents, normalize } from './banks.ts'
+import { check } from './validation.ts'
+
+export const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const fileCategories = new Map<string, Category>([
   ['food & drink', 'meals'],
   ['restaurants', 'meals'],
@@ -120,6 +121,32 @@ function matchExisting(
       errors.push({ line: row.line, error: 'locked' })
   }
 }
+
+const pending = new Set([
+  'pending',
+  'pending approval',
+  'processing',
+  'scheduled',
+  'in progress',
+  'authorized',
+  'pendingapproval',
+])
+const failed = new Set(['failed', 'cancelled', 'canceled', 'declined', 'blocked', 'voided', 'rejected'])
+const posted = new Set([
+  'posted',
+  'cleared',
+  'sent',
+  'received',
+  'settled',
+  'completed',
+  'complete',
+  'success',
+  'successful',
+  'paid',
+  'processed',
+  'booked',
+])
+
 export function preview(
   csv: string,
   account: { schema: string | null; mapping: string | null },
@@ -203,43 +230,10 @@ export function preview(
     }
     if (bank.status >= 0) {
       const status = normalize(record[bank.status])
-      if (
-        [
-          'pending',
-          'pending approval',
-          'processing',
-          'scheduled',
-          'in progress',
-          'authorized',
-          'pendingapproval',
-        ].includes(status)
-      ) {
-        skipped.push({ line, reason: 'pending' })
-        continue
-      }
-      if (
-        ['failed', 'cancelled', 'canceled', 'declined', 'blocked', 'voided', 'rejected'].includes(status)
-      ) {
-        skipped.push({ line, reason: 'failed' })
-        continue
-      }
-      if (
-        ![
-          'posted',
-          'cleared',
-          'sent',
-          'received',
-          'settled',
-          'completed',
-          'complete',
-          'success',
-          'successful',
-          'paid',
-          'processed',
-          'booked',
-        ].includes(status)
-      ) {
-        results.errors.push({ line, error: 'status' })
+      if (!posted.has(status)) {
+        if (pending.has(status)) skipped.push({ line, reason: 'pending' })
+        else if (failed.has(status)) skipped.push({ line, reason: 'failed' })
+        else results.errors.push({ line, error: 'status' })
         continue
       }
     }
