@@ -1,6 +1,6 @@
 import type { Category, Entry as Transaction } from '../shared/model.ts'
 import React, { useState } from 'react'
-import { Search, Plus, ArrowUpRight, ArrowDownLeft, Ellipsis, ArrowLeftRight } from 'lucide-react'
+import { Search, Plus, ArrowUpRight, ArrowDownLeft, Ellipsis, ArrowLeftRight, X } from 'lucide-react'
 import {
   useApp,
   amountClass,
@@ -67,7 +67,7 @@ export function Transactions({
   const { book, t, en, cat, open } = useApp()
   if (!rows.length) return <Empty>{t('没有符合条件的交易', 'No transactions found')}</Empty>
   return (
-    <div className="table-wrap">
+    <div className="table-wrap transactions">
       <table>
         <thead>
           <tr>
@@ -96,7 +96,7 @@ export function Transactions({
                   ) : (
                     <Mark row={r} />
                   )}
-                  <div className="clip" title={r.description}>
+                  <button className="clip entry-name" title={r.description}>
                     {r.description}
                     {r.note && <small>{r.note}</small>}
                     {r.receipts?.length && (
@@ -104,7 +104,7 @@ export function Transactions({
                         {r.receipts.length} {t('份凭证', 'receipts')}
                       </small>
                     )}
-                  </div>
+                  </button>
                 </div>
               </td>
               <td>{dateLabel(r.date, en)}</td>
@@ -153,6 +153,7 @@ export function Ledger() {
       fn(e.target.value)
     }
   const search = q.toLowerCase().trim()
+  const filtered = !!(account || category || period || q)
   const rows = book.entries.filter(
     (r) =>
       (!account || r.account == account) &&
@@ -167,6 +168,8 @@ export function Ledger() {
         <div className="search">
           <Search size={17} />
           <input
+            type="search"
+            aria-label={t('搜索交易或备注', 'Search transactions')}
             placeholder={t('搜索交易或备注', 'Search transactions')}
             value={q}
             onChange={update(setQ)}
@@ -197,6 +200,22 @@ export function Ledger() {
         {money(
           rows.reduce((n, r) => n + r.amount, 0),
           true,
+        )}
+        {filtered && (
+          <button
+            className="link"
+            onClick={() => {
+              setQ('')
+              setAccount('')
+              setCategory('')
+              setPeriod('')
+              reset()
+              resetPage()
+            }}
+          >
+            <X size={14} />
+            {t('清除筛选', 'Clear filters')}
+          </button>
         )}
         {!demo && (
           <button className="link" onClick={() => (selecting ? reset() : setSelecting(true))}>

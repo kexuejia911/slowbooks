@@ -61,13 +61,29 @@ function App() {
   const [en, setEn] = useState(localStorage.getItem('language') === 'en')
   const [real, setReal] = useState<(Book & { mode: Mode }) | null>(null),
     [issue, setIssue] = useState<string | null>(null)
-  const [nav, setNav] = useState<{ page: Page; filters: Filters }>({ page: 'dashboard', filters: {} }),
+  const [nav, setNav] = useState<{ page: Page; filters: Filters }>({
+      page: 'dashboard',
+      filters: {},
+    }),
     [year, setYear] = useState(currentYear)
   const [menu, setMenu] = useState(false),
     [modal, setModal] = useState<DialogState | null>(null),
     [message, setMessage] = useState<{ text: string; error: boolean } | null>(null),
     [busy, setBusy] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    closeButton.current?.focus()
+    const narrow = matchMedia('(max-width: 1060px)')
+    const dismiss = () => setMenu(false)
+    narrow.addEventListener('change', dismiss)
+    return () => {
+      narrow.removeEventListener('change', dismiss)
+      menuButton.current?.focus({ preventScroll: true })
+    }
+  }, [menu])
   const { page, filters } = nav
   const t: Translate = (cn, english) => (en ? english : cn)
   const cat = (key: Category) => categories[key][en ? 1 : 0]
@@ -236,10 +252,20 @@ function App() {
     >
       <div className={'app ' + (menu ? 'menu-open' : '')}>
         {menu && <div className="curtain" onClick={() => setMenu(false)} />}
-        <aside>
+        <aside
+          id="sidebar"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setMenu(false)
+          }}
+        >
           <div className="logo-line">
             <Logo />
-            <button className="icon mobile" onClick={() => setMenu(false)}>
+            <button
+              ref={closeButton}
+              className="icon mobile"
+              aria-label={t('关闭菜单', 'Close menu')}
+              onClick={() => setMenu(false)}
+            >
               <X size={18} />
             </button>
           </div>
@@ -259,10 +285,18 @@ function App() {
                     {i === 0 ? t('工作空间', 'Workspace') : t('财务管理', 'Accounting')}
                   </div>
                 )}
-                <button className={page === id ? 'active' : ''} onClick={() => go(id)}>
+                <button
+                  aria-current={page === id ? 'page' : undefined}
+                  aria-description={
+                    id === 'transactions' && pending > 0
+                      ? t(pending + ' 笔待分类', pending + ' uncategorized')
+                      : undefined
+                  }
+                  onClick={() => go(id)}
+                >
                   <Icon size={19} />
                   {label}
-                  {id === 'transactions' && pending > 0 && <em>{pending}</em>}
+                  {id === 'transactions' && pending > 0 && <em aria-hidden="true">{pending}</em>}
                 </button>
               </React.Fragment>
             ))}
@@ -311,11 +345,19 @@ function App() {
             </button>
           </div>
         </aside>
-        <main>
+        <main inert={menu}>
           <header>
-            <button className="icon mobile" aria-label={t('菜单', 'Menu')} onClick={() => setMenu(true)}>
+            <button
+              ref={menuButton}
+              className="icon mobile"
+              aria-label={t('菜单', 'Menu')}
+              aria-controls="sidebar"
+              aria-expanded={menu}
+              onClick={() => setMenu(true)}
+            >
               <Menu size={21} />
             </button>
+            <img className="mobile app-mark" width="28" height="28" src="/logo.svg" alt="" />
             <h1>{items.find((i) => i[0] === page)![2]}</h1>
             <div className="actions">
               {['dashboard', 'reports'].includes(page) && (

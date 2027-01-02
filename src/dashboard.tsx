@@ -14,8 +14,8 @@ import { useApp, money, monthName, Empty } from './core'
 import { movements } from '../shared/accounting.ts'
 import { totals, categories, monthlyTotals } from '../shared/ledger'
 import { Transactions } from './transactions'
-const palette = ['#128568', '#77ceae', '#7d92e6', '#edb366', '#b7c3cb']
-function Spark({ values, color, name }: { values: number[]; color: string; name: string }) {
+const palette = ['var(--accent)', 'var(--ink)', '#f18b80', '#838894', '#c9cdd4']
+function Spark({ values, name }: { values: number[]; name: string }) {
   const min = Math.min(...values),
     max = Math.max(...values)
   const pts = values.map((v, i) => [
@@ -32,12 +32,12 @@ function Spark({ values, color, name }: { values: number[]; color: string; name:
     <svg className="spark" viewBox="0 0 120 48" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id={name} x1="0" y1="0" x2="0" y2="1">
-          <stop stopColor={color} stopOpacity=".22" />
-          <stop offset="1" stopColor={color} stopOpacity="0" />
+          <stop stopColor="currentColor" stopOpacity=".2" />
+          <stop offset="1" stopColor="currentColor" stopOpacity="0" />
         </linearGradient>
       </defs>
       <path d={path + ' L120 48 L0 48Z'} fill={'url(#' + name + ')'} />
-      <path d={path} stroke={color} fill="none" strokeWidth="2" strokeLinecap="round" />
+      <path d={path} stroke="currentColor" fill="none" strokeWidth="2" strokeLinecap="round" />
     </svg>
   )
 }
@@ -49,11 +49,11 @@ function Metrics({ sum, previous, series }: { sum: Summary; previous: Summary; s
     <div className="metrics">
       {(
         [
-          ['income', t('总收入', 'Total income'), ArrowDownLeft, '#0b9772'],
-          ['expense', t('总支出', 'Total expenses'), ArrowUpRight, '#ed9063'],
-          ['profit', t('净利润', 'Net profit'), ChartNoAxesCombined, '#7079dc'],
+          ['profit', t('净利润', 'Net profit'), ChartNoAxesCombined],
+          ['income', t('总收入', 'Total income'), ArrowDownLeft],
+          ['expense', t('总支出', 'Total expenses'), ArrowUpRight],
         ] as const
-      ).map(([key, label, Icon, color]) => {
+      ).map(([key, label, Icon]) => {
         const diff = previous[key] ? ((sum[key] - previous[key]) / Math.abs(previous[key])) * 100 : null
         const good = key === 'expense' ? (diff ?? 0) <= 0 : (diff ?? 0) >= 0
         const Trend = (diff ?? 0) < 0 ? TrendingDown : TrendingUp
@@ -79,7 +79,7 @@ function Metrics({ sum, previous, series }: { sum: Summary; previous: Summary; s
                 t('暂无上年数据', 'No prior year data')
               )}
             </div>
-            <Spark values={series.map((s) => s[key])} name={key} color={color} />
+            <Spark values={series.map((s) => s[key])} name={key} />
           </section>
         )
       })}
@@ -132,6 +132,7 @@ function Plot({ series }: { series: Series }) {
             <button
               key={String(q)}
               className={q === quarter ? 'selected' : ''}
+              aria-pressed={q === quarter}
               onClick={() => {
                 setQuarter(q)
                 setHover(null)
@@ -153,7 +154,13 @@ function Plot({ series }: { series: Series }) {
           <div
             className="bar-wrap"
             key={i}
+            role="img"
+            aria-label={`${s.label} · ${t('收入', 'Income')} ${money(s.income)} · ${t('支出', 'Expenses')} ${money(s.expense)} · ${t('净利润', 'Net profit')} ${money(s.profit)}`}
             tabIndex={0}
+            onClick={(e) => e.currentTarget.focus()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setHover(null)
+            }}
             onFocus={() => setHover(i)}
             onBlur={() => setHover(null)}
             onMouseEnter={() => setHover(i)}
@@ -172,13 +179,16 @@ function Plot({ series }: { series: Series }) {
             </div>
             <span className="xlabel">{s.label}</span>
             {hover === i && (
-              <div className={'tooltip ' + (i > list.length / 2 ? 'right' : '')}>
+              <div className={'tooltip ' + (i >= list.length / 2 ? 'right' : '')}>
                 <b>{s.label}</b>
                 <div>
                   {t('收入', 'Income')} {money(s.income)}
                 </div>
                 <div>
                   {t('支出', 'Expenses')} {money(s.expense)}
+                </div>
+                <div>
+                  {t('净利润', 'Net profit')} {money(s.profit)}
                 </div>
               </div>
             )}
@@ -200,6 +210,8 @@ function Expenses({ sum }: { sum: Summary }) {
       ? all
       : [...all.slice(0, 4), [t('其余分类', 'Others'), all.slice(4).reduce((a, x) => a + x[1], 0)]]
   const total = data.reduce((n, x) => n + x[1], 0)
+  const selected = active === null ? undefined : data[active]
+  const amount = money(selected?.[1] ?? total)
   let offset = 0
   return (
     <section className="breakdown">
@@ -212,7 +224,7 @@ function Expenses({ sum }: { sum: Summary }) {
       ) : (
         <div className="expense-flex">
           <div className="ring">
-            <svg viewBox="0 0 120 120" aria-label={t('支出构成', 'Expense breakdown')}>
+            <svg viewBox="0 0 120 120" aria-hidden="true">
               {data.map(([label, v], i) => {
                 const percent = (v / total) * 100
                 const arc = (
@@ -223,7 +235,7 @@ function Expenses({ sum }: { sum: Summary }) {
                     r="51"
                     fill="none"
                     stroke={palette[i]}
-                    strokeWidth={active === i ? 16 : 13}
+                    strokeWidth={active === i ? 16 : 12}
                     pathLength="100"
                     strokeDasharray={Math.max(0.01, percent - (data.length > 1 ? 0.7 : 0)) + ' 100'}
                     strokeDashoffset={-offset}
@@ -237,13 +249,18 @@ function Expenses({ sum }: { sum: Summary }) {
               })}
             </svg>
             <div>
-              <span>{data[active ?? -1]?.[0] || t('支出合计', 'Expenses')}</span>
-              <strong>{money(data[active ?? -1]?.[1] ?? total).split('.')[0]}</strong>
+              <span>
+                {selected ? ((selected[1] / total) * 100).toFixed(1) + '%' : t('支出合计', 'Expenses')}
+              </span>
+              <strong style={{ fontSize: `min(13cqi, ${116 / amount.length}cqi)` }}>{amount}</strong>
             </div>
           </div>
           <div className="slices">
             {data.map(([label, v], i) => (
               <div
+                tabIndex={0}
+                onFocus={() => setActive(i)}
+                onBlur={() => setActive(null)}
                 onMouseEnter={() => setActive(i)}
                 onMouseLeave={() => setActive(null)}
                 className={active === i ? 'highlight' : ''}
@@ -251,6 +268,7 @@ function Expenses({ sum }: { sum: Summary }) {
               >
                 <i style={{ background: palette[i] }} />
                 {label}
+                <span>{money(v)}</span>
                 <b>{((v / total) * 100).toFixed(1)}%</b>
               </div>
             ))}
