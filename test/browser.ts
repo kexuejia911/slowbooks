@@ -96,6 +96,7 @@ try {
   }
   await page.goto('http://localhost:' + (server.address() as AddressInfo).port)
   await page.locator('[name=username]').waitFor()
+  await page.getByText('Sendou Systems 出品').waitFor()
   await shot('signin')
   await page.locator('[name=username]').fill('demo')
   await page.locator('[name=password]').fill(password)
@@ -252,6 +253,8 @@ try {
   await remote.finish()
   await btn('Book settings')
   await page.getByText(/Cloudflare R2 · Encrypted snapshot uploaded/).waitFor()
+  await page.getByText('By Sendou Systems').waitFor()
+  await shot('settings')
   await page.getByText('View history').click()
   await page.locator('details.history details').first().locator('summary').click()
   await page.locator('details.history pre').first().waitFor()

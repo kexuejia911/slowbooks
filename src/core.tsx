@@ -179,6 +179,20 @@ export function Logo() {
     </div>
   )
 }
+// The company credit. Its symbol stays separate from the app mark.
+export function Maker({ t }: { t: Translate }) {
+  return (
+    <div className="maker">
+      <svg viewBox="368.5 361.5 273 268.5" aria-hidden="true">
+        <path
+          fill="currentColor"
+          d="M368.5 463V398C368.5 377.8 384.8 361.5 405 361.5H605C625.2 361.5 641.5 377.8 641.5 398V408.3H450C416.7 408.3 404.6 450.6 434 467.3L561.4 539.1C571 544.8 567.2 559.5 556.2 559.5H501Q497.5 559.5 494 557.5L387 497C374 489.6 368.5 478.2 368.5 463Z M641.5 527V594C641.5 614 625.5 630 605.5 630H404C384.4 630 368.5 614 368.5 594.5V580.2H557C589.5 580.2 600.9 537.7 572.1 521.1L445 449.5C435.2 443.6 439.1 429 450.3 429H504Q508 429 512 431.2L623 494Q641.5 505 641.5 527Z M548 429H641.5V482Z M368.5 508.8V559.5H457Z"
+        />
+      </svg>
+      {t('Sendou Systems 出品', 'By Sendou Systems')}
+    </div>
+  )
+}
 export function Modal({
   title,
   children,

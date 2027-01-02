@@ -1309,9 +1309,11 @@ dialog form {
 .signin.split {
   display: grid;
   grid-template-columns: 1.1fr 1fr;
+  grid-template-rows: 1fr auto;
   padding: 0;
 }
 .cover {
+  grid-row: 1 / -1;
   display: grid;
   place-items: center;
   height: 100%;
@@ -1320,6 +1322,20 @@ dialog form {
 }
 .cover .mark {
   height: min(44vh, 24vw);
+}
+.maker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.maker svg {
+  height: 15px;
+}
+.signin .maker {
+  padding: 20px 24px 28px;
 }
 .signin section {
   justify-self: center;
@@ -1467,7 +1483,10 @@ dialog form {
   }
   .signin.split {
     grid-template-columns: 1fr;
-    grid-template-rows: 190px 1fr;
+    grid-template-rows: 190px 1fr auto;
+  }
+  .cover {
+    grid-row: 1;
   }
   .cover .mark {
     height: 92px;

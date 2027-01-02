@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { type Translate, errorCode, Logo, Mark, api, errorText } from './core'
+import { type Translate, errorCode, Logo, Mark, Maker, api, errorText } from './core'
 import { Languages } from 'lucide-react'
 export default function Login({ t, toggle }: { t: Translate; toggle: () => void }) {
   const [error, setError] = useState(''),
@@ -45,6 +45,7 @@ export default function Login({ t, toggle }: { t: Translate; toggle: () => void 
           </button>
         </form>
       </section>
+      <Maker t={t} />
     </div>
   )
 }

@@ -102,3 +102,7 @@ npm start
 - **本地登录版源码运行**：配对使用 `npm run build:local` 和 `npm run start:local`（两者共用 `dist/`）。
 - **单独类型检查与浏览器测试**：`npm run typecheck`；设置 `BROWSER_PATH` 为 Chromium/Edge 路径后运行 `npm run test:browser`（使用独立内存库）。
 - **构建发行包**：运行 `npm run release` 生成 `install.sh`、两份发行 ZIP、独立迁移工具及 `SHA256SUMS`。请一起上传同一次构建的五个文件，发布前可在 `release/v0.1.0` 下运行 `shasum -a 256 -c SHA256SUMS` 校验。
+
+## 许可与商标
+
+代码采用 [Apache License 2.0](LICENSE)。Sendou Systems 的名称和标志归 Sendou Systems 所有，不随该许可授权。分发修改版时，请去掉或替换界面中的“Sendou Systems 出品”署名，详见 [NOTICE](NOTICE)。

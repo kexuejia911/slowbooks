@@ -20,6 +20,7 @@ import {
   AccountIcon,
   Amounts,
   Modal,
+  Maker,
   Empty,
   money,
   today,
@@ -435,6 +436,7 @@ export function Setup({ item }: { item?: DialogItems['setup'] }) {
             <Save>{demo ? t('创建账本', 'Create book') : t('保存', 'Save')}</Save>
           )}
         </footer>
+        {!demo && <Maker t={t} />}
       </form>
     </Modal>
   )

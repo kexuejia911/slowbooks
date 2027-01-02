@@ -102,3 +102,7 @@ npm start
 - **Local password edition from source**: Pair `npm run build:local` with `npm run start:local` (both share `dist/`).
 - **Typecheck & browser tests**: Run `npm run typecheck`; set `BROWSER_PATH` to a Chromium or Edge executable and run `npm run test:browser` (uses an isolated in-memory database).
 - **Release packaging**: Run `npm run release` to generate `install.sh`, both ZIPs, the standalone migration tool, and `SHA256SUMS`. Upload all five assets from the same build and verify with `shasum -a 256 -c SHA256SUMS` inside `release/v0.1.0`.
+
+## License and trademarks
+
+The code is licensed under the [Apache License 2.0](LICENSE). The Sendou Systems name and symbol belong to Sendou Systems and are not covered by that license. If you distribute a modified version, remove or replace the "By Sendou Systems" credit in the interface. See [NOTICE](NOTICE).
